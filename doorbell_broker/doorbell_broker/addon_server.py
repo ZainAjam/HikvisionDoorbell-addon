@@ -8,6 +8,8 @@ from pathlib import Path
 from aiohttp import web
 
 from .fcm import FcmClient, FcmConfig
+from .isapi import DoorbellError
+from .media_relay import RelayError
 
 STATIC_DIR = Path(__file__).parent / "addon_static"
 HA_INGRESS_NETWORK = ipaddress.ip_network("172.30.32.0/23")
@@ -60,6 +62,7 @@ def create_ingress_app(
     firebase_save_path,
     allowed_ips=None,
     fcm_client_factory=FcmClient,
+    media_relay=None,
 ):
     @web.middleware
     async def ingress_only(request, handler):
@@ -73,9 +76,11 @@ def create_ingress_app(
         return web.FileResponse(STATIC_DIR / "index.html")
 
     async def api_status(_request):
+        watcher_snap = watcher.snapshot()
+        watcher_snap["webrtc_relay_available"] = bool(media_relay and media_relay.available)
         return web.json_response(
             {
-                "watcher": watcher.snapshot(),
+                "watcher": watcher_snap,
                 "devices": storage.list_devices(),
                 "events": storage.recent_events(40),
             }
@@ -132,7 +137,7 @@ def create_ingress_app(
     return app
 
 
-def create_phone_api_app(storage, watcher):
+def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
     def require_device(request):
         device = storage.authenticate(_extract_bearer(request))
         if not device:
@@ -142,12 +147,20 @@ def create_phone_api_app(storage, watcher):
             )
         return device
 
+    def client_config():
+        ice = media_relay.client_ice_servers() if media_relay is not None else []
+        cfg = watcher.client_config(ice_servers=ice)
+        cfg["webrtc_relay_available"] = bool(media_relay and media_relay.available)
+        return cfg
+
     async def health(_request):
         return web.json_response(
             {
                 "ok": True,
                 "status": watcher.status,
                 "fcm_configured": watcher.fcm_client is not None,
+                "webrtc_relay_available": bool(media_relay and media_relay.available),
+                "direct_media_available": bool(watcher.doorbell_host and watcher.has_phone_credentials),
             }
         )
 
@@ -166,7 +179,13 @@ def create_phone_api_app(storage, watcher):
             return web.json_response({"error": "Invalid or expired pairing code."}, status=401)
         device_id, raw_token = storage.register_device(device_name, fcm_token)
         storage.add_event("paired", f"Paired device {device_name} ({device_id[:6]}).")
-        return web.json_response({"device_id": device_id, "token": raw_token})
+        return web.json_response(
+            {"device_id": device_id, "token": raw_token, "config": client_config()}
+        )
+
+    async def device_config(request):
+        require_device(request)
+        return web.json_response(client_config())
 
     async def device_status(request):
         device = require_device(request)
@@ -219,6 +238,112 @@ def create_phone_api_app(storage, watcher):
         result = await watcher.notify_call_handled(device["id"], call_id, outcome)
         return web.json_response({"ok": True, **result})
 
+    async def call_answer(request):
+        device = require_device(request)
+        body = {}
+        if request.can_read_body:
+            try:
+                body = await request.json()
+            except ValueError:
+                body = {}
+        call_id = str(body.get("call_id", "")).strip()
+        try:
+            result = await watcher.answer_call(device, call_id=call_id)
+        except DoorbellError as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+        if result.get("already_answered"):
+            return web.json_response(
+                {"error": "Call already answered on another device.", **result},
+                status=409,
+            )
+        return web.json_response(result)
+
+    async def call_reject(request):
+        device = require_device(request)
+        body = {}
+        if request.can_read_body:
+            try:
+                body = await request.json()
+            except ValueError:
+                body = {}
+        call_id = str(body.get("call_id", "")).strip()
+        try:
+            result = await watcher.reject_call(device, call_id=call_id)
+        except DoorbellError as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+        return web.json_response(result)
+
+    async def call_end(request):
+        device = require_device(request)
+        body = {}
+        if request.can_read_body:
+            try:
+                body = await request.json()
+            except ValueError:
+                body = {}
+        call_id = str(body.get("call_id", "")).strip()
+        result = await watcher.end_call(device, call_id=call_id)
+        return web.json_response(result)
+
+    async def open_relay(request):
+        device = require_device(request)
+        try:
+            number = int(request.match_info["number"])
+        except ValueError:
+            return web.json_response({"error": "Invalid relay number."}, status=400)
+        if number not in (1, 2):
+            return web.json_response({"error": "Relay number must be 1 or 2."}, status=400)
+        try:
+            result = await watcher.open_relay(device, number)
+        except DoorbellError as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+        return web.json_response(result)
+
+    async def live_talk(request):
+        device = require_device(request)
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"error": "Invalid JSON body."}, status=400)
+        return web.json_response(watcher.set_live_talk(device, bool(body.get("active"))))
+
+    async def call_webrtc(request):
+        require_device(request)
+        if media_relay is None or not media_relay.available:
+            return web.json_response({"error": "WebRTC relay is not available on this broker."}, status=503)
+        offer_sdp = await request.text()
+        if not offer_sdp.strip():
+            return web.json_response({"error": "SDP offer body is required."}, status=400)
+        try:
+            answer_sdp = await media_relay.exchange_sdp(offer_sdp)
+        except RelayError as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+        return web.Response(text=answer_sdp, content_type="application/sdp")
+
+    async def call_video_token(request):
+        device = require_device(request)
+        if media_relay is None or not media_relay.available:
+            return web.json_response({"error": "Video relay is not available on this broker."}, status=503)
+        return web.json_response({"token": media_relay.issue_video_token(device["id"])})
+
+    async def call_video_stream(request):
+        if media_relay is None or not media_relay.available:
+            return web.json_response({"error": "Video relay is not available on this broker."}, status=503)
+        bearer_device = storage.authenticate(_extract_bearer(request))
+        video_tok = request.query.get("t", "").strip()
+        if bearer_device is None and media_relay.validate_video_token(video_tok) is None:
+            raise web.HTTPUnauthorized(
+                text=json.dumps({"error": "Invalid or expired video token."}),
+                content_type="application/json",
+            )
+        return await media_relay.stream_ts(request)
+
+    async def call_audio_ws(request):
+        device = require_device(request)
+        if audio_bridge is None:
+            return web.json_response({"error": "Audio relay is not available on this broker."}, status=503)
+        return await audio_bridge.handle_websocket(request, device)
+
     async def unpair(request):
         device = require_device(request)
         storage.remove_device(device["id"])
@@ -230,11 +355,21 @@ def create_phone_api_app(storage, watcher):
         [
             web.get("/api/health", health),
             web.post("/api/pair", pair),
+            web.get("/api/device/config", device_config),
             web.get("/api/device/status", device_status),
             web.put("/api/device/push-token", update_push_token),
             web.put("/api/device/alerts", update_alerts),
             web.post("/api/device/test-ring", device_test_ring),
             web.post("/api/call/handled", call_handled),
+            web.post("/api/call/answer", call_answer),
+            web.post("/api/call/reject", call_reject),
+            web.post("/api/call/end", call_end),
+            web.post("/api/relay/{number}", open_relay),
+            web.post("/api/live/talk", live_talk),
+            web.post("/api/call/webrtc", call_webrtc),
+            web.post("/api/call/video-token", call_video_token),
+            web.get("/api/call/video", call_video_stream),
+            web.get("/api/call/audio", call_audio_ws),
             web.delete("/api/device", unpair),
         ]
     )

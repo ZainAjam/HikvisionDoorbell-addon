@@ -142,3 +142,16 @@ class Doorbell:
     async def call_signal(self, command):
         await self.request("PUT", "/ISAPI/VideoIntercom/callSignal?format=json",
                            '{"CallSignal":{"cmdType":"%s"}}' % command, "application/json")
+
+    async def open_relay(self, number):
+        if number not in (1, 2):
+            raise ValueError(f"invalid relay number: {number}")
+        await self.request(
+            "PUT",
+            f"/ISAPI/AccessControl/RemoteControl/door/{number}",
+            "<RemoteControlDoor><cmd>open</cmd></RemoteControlDoor>",
+            "application/xml",
+        )
+
+    async def close_two_way_audio(self, channel="1"):
+        await self.request("PUT", f"/ISAPI/System/TwoWayAudio/channels/{channel}/close")

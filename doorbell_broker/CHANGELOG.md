@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- **Stages 3 & 4 — Zero-login pairing, proxied commands & away media relay**:
+  - Returns doorbell media config (`host`, `video_channel`, optional limited `phone_doorbell_user` / `phone_doorbell_password`, and ICE/TURN servers) on `/api/pair` and `/api/device/config` so pairing with Home Assistant is all a phone ever needs.
+  - Added broker-proxied command API: `POST /api/call/answer` (proven `S3` sequence with first-phone-wins `409 Conflict` and cross-device FCM `stop`), `POST /api/call/reject`, `POST /api/call/end`, `POST /api/relay/{1,2}`, and `POST /api/live/start` / `POST /api/live/stop`.
+  - Bundled `go2rtc v1.9.14` (`arm64`/`amd64`) for zero-transcoding on-demand H.264 media relay.
+  - Added HTTPS MPEG-TS video relay (`POST /api/call/video-token` + `GET /api/call/video?t=...`, `X-Accel-Buffering: no`) for streaming away video through Nginx Proxy Manager on TCP 443 with zero extra router ports.
+  - Added optional WebRTC signaling proxy (`POST /api/call/webrtc`) on ports `8555/udp` and `8555/tcp` for lowest-delay away calls.
+  - Added WSS G.711 µ-law two-way audio bridge (`GET /api/call/audio`) connecting directly to the doorbell's ISAPI `TwoWayAudio` channel.
+
 ## 0.2.4
 
 - Added custom video doorbell push broker `icon.png` (128×128) and `logo.png` (256×256) for the Home Assistant Add-on Store and app dashboard.

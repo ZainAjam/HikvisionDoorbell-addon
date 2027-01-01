@@ -32,6 +32,9 @@ class DoorbellWatcher:
         doorbell_host="",
         doorbell_user="",
         doorbell_password="",
+        phone_doorbell_user="",
+        phone_doorbell_password="",
+        video_channel="102",
         poll_interval=1.0,
         fcm_client=None,
         fire_ha_events=True,
@@ -43,6 +46,9 @@ class DoorbellWatcher:
         self.doorbell_host = (doorbell_host or "").strip()
         self.doorbell_user = (doorbell_user or "").strip()
         self.doorbell_password = doorbell_password or ""
+        self.phone_doorbell_user = (phone_doorbell_user or "").strip()
+        self.phone_doorbell_password = phone_doorbell_password or ""
+        self.video_channel = (video_channel or "102").strip() or "102"
         self.poll_interval = max(0.5, min(5.0, float(poll_interval)))
         self.fcm_client = fcm_client
         self.fire_ha_events = bool(fire_ha_events)
@@ -59,10 +65,42 @@ class DoorbellWatcher:
         self._task = None
         self._stop_event = asyncio.Event()
         self._handled_by_call = {}
+        self._call_lock = asyncio.Lock()
+        self._cmd_lock = asyncio.Lock()
+        self._answered_call_id = ""
+        self._answered_by_device = ""
+        self._media_holds = 0
+        self._call_hold_until = 0.0
 
     @property
     def is_configured(self):
         return bool(self.doorbell_host and self.doorbell_user and self.doorbell_password)
+
+    @property
+    def has_phone_credentials(self):
+        return bool(self.phone_doorbell_user and self.phone_doorbell_password)
+
+    @property
+    def is_polling_paused(self):
+        return self._media_holds > 0 or time.monotonic() < self._call_hold_until
+
+    def acquire_media_hold(self):
+        self._media_holds += 1
+
+    def release_media_hold(self):
+        self._media_holds = max(0, self._media_holds - 1)
+
+    def client_config(self, ice_servers=None):
+        """Returns safe media config for paired phones. Never includes admin credentials."""
+        direct_ready = bool(self.doorbell_host and self.has_phone_credentials)
+        return {
+            "doorbell_host": self.doorbell_host,
+            "video_channel": self.video_channel,
+            "phone_doorbell_user": self.phone_doorbell_user if direct_ready else "",
+            "phone_doorbell_password": self.phone_doorbell_password if direct_ready else "",
+            "direct_media_available": direct_ready,
+            "ice_servers": list(ice_servers or []),
+        }
 
     def set_fcm_client(self, fcm_client):
         self.fcm_client = fcm_client
@@ -71,11 +109,14 @@ class DoorbellWatcher:
         return {
             "configured": self.is_configured,
             "doorbell_host": self.doorbell_host,
+            "video_channel": self.video_channel,
+            "direct_media_available": bool(self.doorbell_host and self.has_phone_credentials),
             "status": self.status,
             "last_poll_at": self.last_poll_at,
             "last_error": self.last_error,
             "active_call_id": self.active_call_id,
             "poll_interval_seconds": self.poll_interval,
+            "polling_paused": self.is_polling_paused,
             "fcm_configured": self.fcm_client is not None,
             "fcm_project_id": self.fcm_client.config.project_id if self.fcm_client else "",
         }
@@ -106,6 +147,12 @@ class DoorbellWatcher:
         async with Doorbell(self.doorbell_host, self.doorbell_user, self.doorbell_password) as doorbell:
             while not self._stop_event.is_set():
                 wait = self.poll_interval
+                if self.is_polling_paused:
+                    try:
+                        await asyncio.wait_for(self._stop_event.wait(), timeout=wait)
+                    except asyncio.TimeoutError:
+                        pass
+                    continue
                 try:
                     current = await doorbell.call_status()
                     has_logged_in = True
@@ -170,6 +217,115 @@ class DoorbellWatcher:
                     "sent_at": str(_now_ms()),
                 }
                 await self._broadcast(devices, payload, ttl_seconds=30)
+
+    async def answer_call(self, device, call_id=""):
+        if not self.is_configured:
+            raise DoorbellError("Doorbell is not configured on the broker.")
+        effective_id = call_id or self.active_call_id or "active"
+        async with self._call_lock:
+            if (
+                self._answered_call_id == effective_id
+                and self._answered_by_device
+                and self._answered_by_device != device["id"]
+            ):
+                return {"ok": False, "already_answered": True, "call_id": effective_id}
+            self._answered_call_id = effective_id
+            self._answered_by_device = device["id"]
+            self._handled_by_call[effective_id] = device["id"]
+            self._call_hold_until = time.monotonic() + 240.0
+
+        self.storage.add_event("answered", f"{device['name']} answered call {effective_id}.")
+        others = self.storage.all_push_devices(exclude_device_id=device["id"])
+        stop_payload = {
+            "action": "stop",
+            "call_id": effective_id,
+            "reason": "answered_elsewhere",
+            "sent_at": str(_now_ms()),
+        }
+        # Notify other phones promptly while running the S3 answer->hangUp sequence.
+        async with self._cmd_lock:
+            async with Doorbell(self.doorbell_host, self.doorbell_user, self.doorbell_password) as doorbell:
+                try:
+                    await asyncio.gather(
+                        self._broadcast(others, stop_payload, ttl_seconds=30),
+                        self._run_s3_answer(doorbell),
+                    )
+                except Exception:
+                    async with self._call_lock:
+                        if self._answered_by_device == device["id"]:
+                            self._answered_call_id = ""
+                            self._answered_by_device = ""
+                            self._call_hold_until = 0.0
+                    raise
+        return {"ok": True, "already_answered": False, "call_id": effective_id}
+
+    async def _run_s3_answer(self, doorbell):
+        # Verified S3 sequence on DS-KV6124: answer -> 500 ms -> hangUp frees TwoWayAudio.
+        await doorbell.call_signal("answer")
+        await asyncio.sleep(0.5)
+        await doorbell.call_signal("hangUp")
+
+    async def reject_call(self, device, call_id=""):
+        if not self.is_configured:
+            raise DoorbellError("Doorbell is not configured on the broker.")
+        effective_id = call_id or self.active_call_id
+        async with self._cmd_lock:
+            async with Doorbell(self.doorbell_host, self.doorbell_user, self.doorbell_password) as doorbell:
+                await doorbell.call_signal("reject")
+        async with self._call_lock:
+            self._call_hold_until = 0.0
+            if effective_id and self._answered_call_id == effective_id:
+                self._answered_call_id = ""
+                self._answered_by_device = ""
+        self.storage.add_event("rejected", f"{device['name']} rejected call {effective_id or 'active'}.")
+        if effective_id:
+            self._handled_by_call[effective_id] = device["id"]
+            others = self.storage.all_push_devices(exclude_device_id=device["id"])
+            payload = {
+                "action": "stop",
+                "call_id": effective_id,
+                "reason": "rejected",
+                "sent_at": str(_now_ms()),
+            }
+            await self._broadcast(others, payload, ttl_seconds=30)
+        return {"ok": True}
+
+    async def end_call(self, device, call_id=""):
+        async with self._call_lock:
+            self._call_hold_until = 0.0
+            if not call_id or self._answered_call_id == call_id:
+                self._answered_call_id = ""
+                self._answered_by_device = ""
+        if self.is_configured:
+            async with self._cmd_lock:
+                async with Doorbell(self.doorbell_host, self.doorbell_user, self.doorbell_password) as doorbell:
+                    try:
+                        await doorbell.close_two_way_audio()
+                    except DoorbellError:
+                        pass
+        self.storage.add_event("ended", f"{device['name']} ended call {call_id or 'active'}.")
+        return {"ok": True}
+
+    async def open_relay(self, device, number):
+        if number not in (1, 2):
+            raise ValueError(f"invalid relay number: {number}")
+        if not self.is_configured:
+            raise DoorbellError("Doorbell is not configured on the broker.")
+        async with self._cmd_lock:
+            async with Doorbell(self.doorbell_host, self.doorbell_user, self.doorbell_password) as doorbell:
+                await doorbell.open_relay(number)
+        self.storage.add_event("relay", f"{device['name']} opened Relay {number}.")
+        return {"ok": True, "relay": number}
+
+    def set_live_talk(self, device, active):
+        if active:
+            self._call_hold_until = time.monotonic() + 240.0
+            self.storage.add_event("live_talk", f"{device['name']} started live talk.")
+        else:
+            if not self._answered_by_device:
+                self._call_hold_until = 0.0
+            self.storage.add_event("live_talk", f"{device['name']} stopped live talk.")
+        return {"ok": True, "active": bool(active)}
 
     async def notify_call_handled(self, by_device_id, call_id, outcome):
         if not call_id:

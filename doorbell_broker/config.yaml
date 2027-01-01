@@ -1,6 +1,6 @@
 name: Doorbell Broker
 slug: doorbell_broker
-version: "0.2.4"
+version: "0.4.0"
 description: Watches the Hikvision DS-KV6124 door station and sends high-priority FCM push alerts to paired Android phones
 url: https://github.com/ZainAjam/HikvisionDoorbell-addon
 arch:
@@ -15,8 +15,12 @@ panel_icon: mdi:doorbell-video
 panel_title: Doorbell Broker
 ports:
   8080/tcp: 8080
+  8555/udp: 8555
+  8555/tcp: 8555
 ports_description:
-  8080/tcp: Phone pairing and push-token API
+  8080/tcp: Phone pairing, commands, WebRTC signaling, and WSS audio API
+  8555/udp: WebRTC media relay (away calls)
+  8555/tcp: WebRTC media relay fallback (away calls)
 homeassistant_api: true
 map:
   - addon_config:rw
@@ -24,6 +28,13 @@ options:
   doorbell_host: ""
   doorbell_user: "admin"
   doorbell_password: ""
+  phone_doorbell_user: ""
+  phone_doorbell_password: ""
+  video_channel: "102"
+  webrtc_public_host: ""
+  turn_url: ""
+  turn_username: ""
+  turn_password: ""
   poll_interval_seconds: 1.0
   fire_ha_events: true
   firebase_credentials_file: "/config/firebase-service-account.json"
@@ -31,6 +42,13 @@ schema:
   doorbell_host: str
   doorbell_user: str
   doorbell_password: password
+  phone_doorbell_user: str?
+  phone_doorbell_password: password?
+  video_channel: str
+  webrtc_public_host: str?
+  turn_url: str?
+  turn_username: str?
+  turn_password: password?
   poll_interval_seconds: float(0.5,5.0)
   fire_ha_events: bool
   firebase_credentials_file: str

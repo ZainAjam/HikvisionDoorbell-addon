@@ -10,6 +10,7 @@ from aiohttp import web
 
 from doorbell_broker.addon_server import create_ingress_app, create_phone_api_app
 from doorbell_broker.fcm import FcmClient, FcmConfig
+from doorbell_broker.media_relay import AudioRelayBridge, Go2RtcRelay
 from doorbell_broker.storage import BrokerStorage
 from doorbell_broker.watcher import DoorbellWatcher
 
@@ -25,6 +26,13 @@ def load_options(args):
         "doorbell_host": args.host if args.host is not None else opts.get("doorbell_host", ""),
         "doorbell_user": args.user if args.user is not None else opts.get("doorbell_user", ""),
         "doorbell_password": args.password if args.password is not None else opts.get("doorbell_password", ""),
+        "phone_doorbell_user": opts.get("phone_doorbell_user", "") or "",
+        "phone_doorbell_password": opts.get("phone_doorbell_password", "") or "",
+        "video_channel": str(opts.get("video_channel", "102") or "102"),
+        "webrtc_public_host": opts.get("webrtc_public_host", "") or "",
+        "turn_url": opts.get("turn_url", "") or "",
+        "turn_username": opts.get("turn_username", "") or "",
+        "turn_password": opts.get("turn_password", "") or "",
         "poll_interval": float(opts.get("poll_interval_seconds", 1.0)),
         "fire_ha_events": bool(opts.get("fire_ha_events", True)),
         "firebase_credentials_file": (
@@ -63,13 +71,33 @@ async def run(args):
         doorbell_host=opts["doorbell_host"],
         doorbell_user=opts["doorbell_user"],
         doorbell_password=opts["doorbell_password"],
+        phone_doorbell_user=opts["phone_doorbell_user"],
+        phone_doorbell_password=opts["phone_doorbell_password"],
+        video_channel=opts["video_channel"],
         poll_interval=opts["poll_interval"],
         fcm_client=fcm_client,
         fire_ha_events=opts["fire_ha_events"],
     )
+    media_relay = Go2RtcRelay(
+        data_dir=data_dir,
+        doorbell_host=opts["doorbell_host"],
+        doorbell_user=opts["doorbell_user"],
+        doorbell_password=opts["doorbell_password"],
+        video_channel=opts["video_channel"],
+        webrtc_public_host=opts["webrtc_public_host"],
+        turn_url=opts["turn_url"],
+        turn_username=opts["turn_username"],
+        turn_password=opts["turn_password"],
+    )
+    media_relay.start()
+    audio_bridge = AudioRelayBridge(watcher)
 
-    ingress_runner = web.AppRunner(create_ingress_app(storage, watcher, firebase_save_path))
-    api_runner = web.AppRunner(create_phone_api_app(storage, watcher))
+    ingress_runner = web.AppRunner(
+        create_ingress_app(storage, watcher, firebase_save_path, media_relay=media_relay)
+    )
+    api_runner = web.AppRunner(
+        create_phone_api_app(storage, watcher, media_relay=media_relay, audio_bridge=audio_bridge)
+    )
     await ingress_runner.setup()
     await api_runner.setup()
 
@@ -90,6 +118,7 @@ async def run(args):
         await stop_event.wait()
     finally:
         await watcher.stop()
+        media_relay.stop()
         if watcher.fcm_client is not None:
             await watcher.fcm_client.close()
         await ingress_runner.cleanup()
