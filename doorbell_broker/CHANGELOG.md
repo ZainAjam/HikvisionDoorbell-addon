@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Fixed `/app/run.sh: not found` startup crash caused by CRLF line endings.
+- Updated `Dockerfile` to launch `python3 -u /app/run_addon.py` directly, strip any CR from `run.sh`, and enforce LF via `.gitattributes`.
+
 ## 0.2.1
 
 - Fixed Home Assistant Ingress `"Ingress access only."` 403 error by allowing the `172.30.32.0/23` `hassio` network, IPv4-mapped IPv6 addresses, and loopback.

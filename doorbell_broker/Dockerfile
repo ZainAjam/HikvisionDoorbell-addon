@@ -12,6 +12,6 @@ COPY doorbell_broker/ /app/doorbell_broker/
 COPY run_addon.py /app/run_addon.py
 COPY run.sh /app/run.sh
 
-RUN chmod a+x /app/run.sh
+RUN sed -i 's/\r$//' /app/run.sh && chmod a+x /app/run.sh
 
-CMD [ "/app/run.sh" ]
+CMD [ "python3", "-u", "/app/run_addon.py" ]
