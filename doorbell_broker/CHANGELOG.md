@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- Renamed the Home Assistant add-on across the Ingress UI, configuration, logs, and docs to **Hik Doorbell Broker** (kept `slug: doorbell_broker` so existing installs upgrade in place and preserve `/data`).
+
 ## 0.5.1
 
 - Improved `S3` answer reliability (`_run_s3_answer`): after `answer` -> `0.5 s` -> `hangUp`, briefly polls `callStatus` (up to ~2.5 s) to confirm the doorbell returned to `idle` (retrying `hangUp` once if still `ring`/`onCall`) before letting the phone open `TwoWayAudio`, avoiding false `deviceBusy` errors.

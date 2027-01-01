@@ -1,4 +1,4 @@
-"""Entrypoint for the Home Assistant Hik-Doorbell add-on."""
+"""Entrypoint for the Home Assistant Hik Doorbell Broker add-on."""
 
 import argparse
 import asyncio
@@ -54,7 +54,7 @@ def load_fcm_client(configured_path, fallback_path):
             return FcmClient(config)
         except (OSError, ValueError) as exc:
             print(f"Could not load Firebase credentials from {path}: {exc}", flush=True)
-    print("Firebase credentials not found yet; upload them in the Hik-Doorbell page.", flush=True)
+    print("Firebase credentials not found yet; upload them in the Hik Doorbell Broker page.", flush=True)
     return None
 
 
@@ -104,7 +104,7 @@ async def run(args):
     ingress_host = "0.0.0.0" if DEFAULT_OPTIONS_FILE.exists() else "127.0.0.1"
     await web.TCPSite(ingress_runner, ingress_host, args.ingress_port).start()
     await web.TCPSite(api_runner, "0.0.0.0", args.api_port).start()
-    print(f"Hik-Doorbell ready (ingress :{args.ingress_port}, phone API :{args.api_port})", flush=True)
+    print(f"Hik Doorbell Broker ready (ingress :{args.ingress_port}, phone API :{args.api_port})", flush=True)
 
     watcher.start()
     stop_event = asyncio.Event()
@@ -127,7 +127,7 @@ async def run(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the Hik-Doorbell add-on")
+    parser = argparse.ArgumentParser(description="Run the Hik Doorbell Broker add-on")
     parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR))
     parser.add_argument("--ingress-port", type=int, default=8099)
     parser.add_argument("--api-port", type=int, default=8080)

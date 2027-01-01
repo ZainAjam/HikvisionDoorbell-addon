@@ -37,4 +37,4 @@ configuration:
     description: Emit a doorbell_ring event inside Home Assistant when the doorbell is pressed.
   firebase_credentials_file:
     name: Firebase credentials file
-    description: Optional path to a Firebase service account JSON inside the add-on config directory (or upload via the Hik-Doorbell page).
+    description: Optional path to a Firebase service account JSON inside the add-on config directory (or upload via the Hik Doorbell Broker page).

@@ -1,4 +1,4 @@
-# Hik-Doorbell Add-on
+# Hik Doorbell Broker Add-on
 
 Watches your Hikvision DS-KV6124 door station (`callStatus`) and sends high-priority Firebase Cloud Messaging (FCM) data pushes to paired Android phones so the phones do not need to poll the doorbell.
 
@@ -27,14 +27,14 @@ Watches your Hikvision DS-KV6124 door station (`callStatus`) and sends high-prio
 
 ## Firebase Credentials
 
-Open **Hik-Doorbell** from the Home Assistant sidebar (Ingress). You can either:
+Open **Hik Doorbell Broker** from the Home Assistant sidebar (Ingress). You can either:
 
 1. Paste or upload your Firebase service account JSON directly in the admin page (saved privately inside `/data/firebase-service-account.json` with mode `0600`), **or**
 2. Copy it to the add-on's `/config` folder as `firebase-service-account.json`.
 
 ## Pairing Phones
 
-1. In the **Hik-Doorbell** Ingress page, click **Generate pairing code**.
+1. In the **Hik Doorbell Broker** Ingress page, click **Generate pairing code**.
 2. On the Android app, open **Settings → Home Assistant Push Alerts**.
 3. Enter your broker URL (for example `http://homeassistant.local:8080`) and the 6-character pairing code, then tap **Pair with Home Assistant**.
 4. Once paired, the app stops background polling and wakes only on incoming FCM pushes.
