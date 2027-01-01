@@ -1,6 +1,6 @@
-name: Doorbell Broker
+name: Hik-Doorbell
 slug: doorbell_broker
-version: "0.4.2"
+version: "0.5.0"
 description: Watches the Hikvision DS-KV6124 door station and sends high-priority FCM push alerts to paired Android phones
 url: https://github.com/ZainAjam/HikvisionDoorbell-addon
 arch:
@@ -12,7 +12,7 @@ boot: auto
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:doorbell-video
-panel_title: Doorbell Broker
+panel_title: Hik-Doorbell
 ports:
   8080/tcp: 8080
   8555/udp: 8555

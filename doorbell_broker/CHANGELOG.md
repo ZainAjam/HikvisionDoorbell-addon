@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Renamed the add-on across the Ingress UI, configuration, logs, and docs to **Hik-Doorbell** (kept `slug: doorbell_broker` so existing Home Assistant installs upgrade in place and preserve `/data`).
+
 ## 0.4.2
 
 - Smoother video relay: replaced `#video=copy` with `#backchannel=0` on the `go2rtc` RTSP source and switched MPEG-TS streaming from 8 KB `iter_chunked(8192)` batching to immediate `iter_any()` flushing.
