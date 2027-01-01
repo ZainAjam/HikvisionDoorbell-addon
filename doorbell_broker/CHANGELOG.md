@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- Smoother video relay: replaced `#video=copy` with `#backchannel=0` on the `go2rtc` RTSP source and switched MPEG-TS streaming from 8 KB `iter_chunked(8192)` batching to immediate `iter_any()` flushing.
+- Added `translations/en.yaml` with clear Home Assistant Configuration field descriptions and clarified in the Ingress Web UI (`Home Direct Media`) and `DOCS.md` that optional direct home media credentials are only used during active calls and Live View (Home Assistant still handles all ring polling; zero extra phone battery drain).
+
 ## 0.4.1
 
 - Fixed startup `ImportError: cannot import name 'sound' from 'doorbell_broker'` by including `doorbell_broker/sound.py` and `doorbell_broker/audio.py` (required by `media_relay.py`) in the add-on repository package.

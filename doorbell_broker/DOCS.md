@@ -9,7 +9,7 @@ Watches your Hikvision DS-KV6124 door station (`callStatus`) and sends high-prio
 | `doorbell_host` | Local IP address of the door station (default `192.168.1.100`). |
 | `doorbell_user` | Doorbell HTTP Digest username (admin login kept only on the broker for commands and audio relay). |
 | `doorbell_password` | Doorbell HTTP Digest password (stored by Home Assistant). |
-| `phone_doorbell_user` | Optional limited doorbell username delivered to paired phones for low-latency direct home media. |
+| `phone_doorbell_user` | Optional limited doorbell username delivered to paired phones for low-latency direct home media. Only used while a call or Live View is open on home Wi-Fi; Home Assistant still handles all background polling (zero extra phone battery drain). |
 | `phone_doorbell_password` | Optional limited doorbell password delivered with `phone_doorbell_user`. |
 | `video_channel` | RTSP stream channel (`"102"` H.264 fast start default, `"101"` H.265). |
 | `webrtc_public_host` | Optional public hostname (for example `doorbell.example.com`) advertised for WebRTC away calls via port `8555`. |

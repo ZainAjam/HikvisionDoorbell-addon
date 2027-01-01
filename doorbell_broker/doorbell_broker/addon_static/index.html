@@ -112,9 +112,10 @@
         <span id="doorbellStatus" class="pill">Loading…</span>
         <span id="fcmStatus" class="pill">Firebase: Loading…</span>
         <span id="relayStatus" class="pill">WebRTC Relay: Loading…</span>
-        <span id="directStatus" class="pill">Home Direct: Loading…</span>
+        <span id="directStatus" class="pill">Home Direct Media: Loading…</span>
         <span id="hostInfo" class="sub"></span>
       </div>
+      <div id="directHint" class="sub" style="margin-top: 8px;"></div>
       <div id="statusError" class="msg err" style="display:none;"></div>
     </div>
 
@@ -205,8 +206,12 @@
         relayEl.className = "pill " + (w.webrtc_relay_available ? "ok" : "warn");
 
         const directEl = document.getElementById("directStatus");
-        directEl.textContent = w.direct_media_available ? "Home Direct: Ready" : "Home Direct: Relay only";
+        directEl.textContent = w.direct_media_available ? "Home Direct Media: Active" : "Home Direct Media: Relay only";
         directEl.className = "pill " + (w.direct_media_available ? "ok" : "");
+
+        document.getElementById("directHint").textContent = w.direct_media_available
+          ? "Active calls and Live View stream directly from the doorbell on home Wi-Fi for lowest latency. Home Assistant still handles all ring polling (zero idle phone battery drain)."
+          : "Optional: set phone_doorbell_user and phone_doorbell_password in Configuration for faster direct home video/audio. Only used during active calls and Live View — Home Assistant still handles all ring polling (zero idle phone battery drain).";
 
         document.getElementById("hostInfo").textContent =
           w.doorbell_host ? `${w.doorbell_host} · poll ${w.poll_interval_seconds}s` : "";

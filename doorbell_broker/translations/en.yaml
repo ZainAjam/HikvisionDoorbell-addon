@@ -1,0 +1,40 @@
+configuration:
+  doorbell_host:
+    name: Doorbell host
+    description: Local IP address of the Hikvision DS-KV6124 door station (e.g. 192.168.1.100).
+  doorbell_user:
+    name: Doorbell admin user
+    description: Admin HTTP Digest username kept on the broker for ring polling, commands, relays, and audio relay.
+  doorbell_password:
+    name: Doorbell admin password
+    description: Admin HTTP Digest password stored privately by Home Assistant and never sent to phones.
+  phone_doorbell_user:
+    name: Direct home media user (optional)
+    description: Limited non-admin doorbell username sent to paired phones for low-latency direct video and audio on home Wi-Fi. Only used while a call or Live View is open — Home Assistant still handles all ring polling (zero extra phone battery drain).
+  phone_doorbell_password:
+    name: Direct home media password (optional)
+    description: Password for the optional limited user above. Only used during active calls and Live View on home Wi-Fi; Home Assistant still does all background polling.
+  video_channel:
+    name: Video channel
+    description: RTSP stream channel ("102" H.264 fast start default, "101" H.265).
+  webrtc_public_host:
+    name: WebRTC public hostname (optional)
+    description: Public hostname advertised for away calls if you use WebRTC over router port 8555 instead of the default HTTPS Nginx Proxy Manager relay.
+  turn_url:
+    name: TURN server URL (optional)
+    description: Optional TURN server URL for WebRTC away calls.
+  turn_username:
+    name: TURN username (optional)
+    description: Optional TURN server username.
+  turn_password:
+    name: TURN password (optional)
+    description: Optional TURN server password.
+  poll_interval_seconds:
+    name: Poll interval (seconds)
+    description: How often Home Assistant checks callStatus on the doorbell (0.5 to 5.0 seconds).
+  fire_ha_events:
+    name: Fire Home Assistant events
+    description: Emit a doorbell_ring event inside Home Assistant when the doorbell is pressed.
+  firebase_credentials_file:
+    name: Firebase credentials file
+    description: Optional path to a Firebase service account JSON inside the add-on config directory (or upload via the Doorbell Broker page).

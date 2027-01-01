@@ -119,7 +119,7 @@ class Go2RtcRelay:
             host_only = self.doorbell_host.split(":")[0].strip()
             user_q = quote(self.doorbell_user, safe="")
             pass_q = quote(self.doorbell_password, safe="")
-            rtsp = f"rtsp://{user_q}:{pass_q}@{host_only}:554/Streaming/Channels/{self.video_channel}#video=copy"
+            rtsp = f"rtsp://{user_q}:{pass_q}@{host_only}:554/Streaming/Channels/{self.video_channel}#backchannel=0"
             streams["doorbell"] = [rtsp]
 
         return {
@@ -233,7 +233,7 @@ class Go2RtcRelay:
                         },
                     )
                     await out.prepare(request)
-                    async for chunk in resp.content.iter_chunked(8192):
+                    async for chunk in resp.content.iter_any():
                         if chunk:
                             await out.write(chunk)
                     await out.write_eof()
