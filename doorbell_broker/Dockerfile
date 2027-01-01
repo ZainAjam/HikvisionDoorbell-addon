@@ -14,4 +14,5 @@ COPY run.sh /app/run.sh
 
 RUN sed -i 's/\r$//' /app/run.sh && chmod a+x /app/run.sh
 
+ENTRYPOINT []
 CMD [ "python3", "-u", "/app/run_addon.py" ]

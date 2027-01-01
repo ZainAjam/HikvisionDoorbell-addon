@@ -27,7 +27,9 @@ def _is_allowed_ingress(remote, allowed_ips=None, has_supervisor_token=None):
         return remote in allowed_ips or str(addr) in allowed_ips
 
     if has_supervisor_token is None:
-        has_supervisor_token = bool(os.environ.get("SUPERVISOR_TOKEN"))
+        has_supervisor_token = (
+            bool(os.environ.get("SUPERVISOR_TOKEN")) or Path("/data/options.json").exists()
+        )
 
     if has_supervisor_token:
         return addr in HA_INGRESS_NETWORK or addr.is_loopback

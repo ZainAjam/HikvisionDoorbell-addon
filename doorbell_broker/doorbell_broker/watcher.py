@@ -4,6 +4,7 @@ import asyncio
 import os
 import time
 import uuid
+from pathlib import Path
 
 import aiohttp
 
@@ -12,6 +13,16 @@ from .isapi import AuthError, Doorbell, DoorbellError
 
 def _now_ms():
     return int(time.time() * 1000)
+
+
+def _read_supervisor_token():
+    env_tok = os.environ.get("SUPERVISOR_TOKEN", "")
+    if env_tok:
+        return env_tok
+    s6_path = Path("/run/s6/container_environment/SUPERVISOR_TOKEN")
+    if s6_path.is_file():
+        return s6_path.read_text(encoding="utf-8").strip()
+    return ""
 
 
 class DoorbellWatcher:
@@ -36,7 +47,7 @@ class DoorbellWatcher:
         self.fcm_client = fcm_client
         self.fire_ha_events = bool(fire_ha_events)
         self.supervisor_token = (
-            supervisor_token if supervisor_token is not None else os.environ.get("SUPERVISOR_TOKEN", "")
+            supervisor_token if supervisor_token is not None else _read_supervisor_token()
         )
         self.ha_event_url = ha_event_url
         self._log = log_fn or (lambda msg: print(msg, flush=True))

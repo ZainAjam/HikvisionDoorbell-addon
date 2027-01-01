@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Fixed Ingress `"Ingress access only."` when `s6-overlay` strips `SUPERVISOR_TOKEN` from `CMD`: added `ENTRYPOINT []` to `Dockerfile`, detected Home Assistant mode via `/data/options.json`, and added `/run/s6/container_environment/SUPERVISOR_TOKEN` fallback in `watcher.py`.
+
 ## 0.2.2
 
 - Fixed `/app/run.sh: not found` startup crash caused by CRLF line endings.
