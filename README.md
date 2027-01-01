@@ -2,7 +2,7 @@
 
 Home Assistant add-on repository for **Doorbell Broker**, which watches a Hikvision DS-KV6124 door station, sends high-priority Firebase Cloud Messaging (FCM) pushes to paired Android phones, proxies call/relay commands, and relays away video & two-way audio.
 
-**Latest version:** [v0.4.0](https://github.com/ZainAjam/HikvisionDoorbell-addon/releases/tag/v0.4.0) (zero-login pairing, proxied commands, bundled `go2rtc v1.9.14`, HTTPS MPEG-TS & optional WebRTC away video relay, WSS two-way G.711 audio)
+**Latest version:** [v0.4.1](https://github.com/ZainAjam/HikvisionDoorbell-addon/releases/tag/v0.4.1) (zero-login pairing, proxied commands, bundled `go2rtc v1.9.14`, HTTPS MPEG-TS & optional WebRTC away video relay, WSS two-way G.711 audio)
 
 ## Install in Home Assistant
 

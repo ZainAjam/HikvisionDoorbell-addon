@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fixed startup `ImportError: cannot import name 'sound' from 'doorbell_broker'` by including `doorbell_broker/sound.py` and `doorbell_broker/audio.py` (required by `media_relay.py`) in the add-on repository package.
+
 ## 0.4.0
 
 - **Stages 3 & 4 — Zero-login pairing, proxied commands & away media relay**:
