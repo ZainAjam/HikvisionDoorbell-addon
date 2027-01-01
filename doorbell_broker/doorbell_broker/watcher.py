@@ -264,6 +264,23 @@ class DoorbellWatcher:
         await doorbell.call_signal("answer")
         await asyncio.sleep(0.5)
         await doorbell.call_signal("hangUp")
+        # Wait briefly for the doorbell (and indoor station) to release the call before
+        # letting the phone open TwoWayAudio, avoiding false deviceBusy errors.
+        retried_hangup = False
+        for attempt in range(7):
+            await asyncio.sleep(0.35)
+            try:
+                status = await doorbell.call_status()
+            except DoorbellError:
+                continue
+            if status == "idle":
+                return
+            if not retried_hangup and attempt >= 2 and status in ("ring", "onCall"):
+                retried_hangup = True
+                try:
+                    await doorbell.call_signal("hangUp")
+                except DoorbellError:
+                    pass
 
     async def reject_call(self, device, call_id=""):
         if not self.is_configured:

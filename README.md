@@ -2,7 +2,7 @@
 
 Home Assistant add-on repository for **Hik-Doorbell**, which watches a Hikvision DS-KV6124 door station, sends high-priority Firebase Cloud Messaging (FCM) pushes to paired Android phones, proxies call/relay commands, and relays away video & two-way audio.
 
-**Latest version:** [v0.5.0](https://github.com/ZainAjam/HikvisionDoorbell-addon/releases/tag/v0.5.0) (renamed to **Hik-Doorbell** across UI, config, logs, and docs; kept `slug: doorbell_broker` for seamless upgrades)
+**Latest version:** [v0.5.1](https://github.com/ZainAjam/HikvisionDoorbell-addon/releases/tag/v0.5.1) (`S3` answer idle confirmation to reduce false `deviceBusy` errors)
 
 ## Install in Home Assistant
 
