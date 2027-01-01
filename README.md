@@ -2,6 +2,8 @@
 
 Home Assistant add-on repository for **Doorbell Broker**, which watches a Hikvision DS-KV6124 door station and sends high-priority Firebase Cloud Messaging (FCM) pushes to paired Android phones.
 
+**Latest version:** [v0.2.4](https://github.com/ZainAjam/HikvisionDoorbell-addon/releases/tag/v0.2.4) (custom video doorbell broker icon & Ingress fixes)
+
 ## Install in Home Assistant
 
 1. Go to **Settings → Apps (Add-ons) → Add-on Store → ⋮ → Repositories**.
