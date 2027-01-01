@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Doorbell Broker</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #eef3f8;
+      --card: #ffffff;
+      --border: #d8e2ee;
+      --text: #1e293b;
+      --muted: #5a677a;
+      --primary: #2563eb;
+      --green: #16a34a;
+      --green-bg: #dcfce7;
+      --amber: #ea580c;
+      --amber-bg: #fff7ed;
+      --red: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(145deg, #ebf2f8, #dce8f4 55%, #eef3f8);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap { max-width: 900px; margin: 0 auto; display: grid; gap: 16px; }
+    h1 { margin: 0; font-size: 24px; }
+    h2 { margin: 0 0 10px; font-size: 16px; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      box-shadow: 0 2px 10px rgba(30, 41, 59, 0.04);
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .pill {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #e2e8f0;
+      color: var(--text);
+    }
+    .pill.ok { background: var(--green-bg); color: #166534; }
+    .pill.warn { background: var(--amber-bg); color: #9a3412; }
+    button {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 9px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    button.danger { color: var(--red); }
+    button:disabled { opacity: 0.55; cursor: default; }
+    .code-box {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      padding: 10px 16px;
+      background: #f8fafc;
+      border: 1px dashed #94a3b8;
+      border-radius: 10px;
+      display: inline-block;
+      margin-top: 8px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #eef2f7; }
+    th { color: var(--muted); font-weight: 600; }
+    textarea {
+      width: 100%;
+      min-height: 110px;
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid #cbd5e1;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      margin-top: 8px;
+    }
+    .events {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      max-height: 220px;
+      overflow-y: auto;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .ev { padding: 3px 0; border-bottom: 1px solid #eef2f7; }
+    .msg { font-size: 13px; margin-top: 8px; color: var(--muted); }
+    .msg.err { color: var(--red); }
+    .msg.ok { color: #166534; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Doorbell Broker</h1>
+      <div class="sub">Watches your Hikvision door station and wakes Android devices with high-priority FCM pushes.</div>
+      <div class="row" style="margin-top: 12px;">
+        <span id="doorbellStatus" class="pill">Loading…</span>
+        <span id="fcmStatus" class="pill">Firebase: Loading…</span>
+        <span id="hostInfo" class="sub"></span>
+      </div>
+      <div id="statusError" class="msg err" style="display:none;"></div>
+    </div>
+
+    <div class="card">
+      <h2>Pair a New Phone or Tablet</h2>
+      <div class="sub">Generate a single-use 6-character code, then enter it in the Doorbell app under Settings → Home Assistant Push Alerts.</div>
+      <div class="row" style="margin-top: 10px;">
+        <button class="primary" onclick="generateCode()">Generate pairing code</button>
+        <button onclick="sendTestPush()">Send test push to all</button>
+      </div>
+      <div id="pairCodeWrap" style="display:none;">
+        <div id="pairCode" class="code-box">------</div>
+        <div id="pairExpiry" class="sub"></div>
+      </div>
+      <div id="pairMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>Paired Devices</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Device</th>
+            <th>Alerts</th>
+            <th>Push Token</th>
+            <th>Last Seen</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="devicesBody">
+          <tr><td colspan="5" class="sub">No devices paired yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Firebase Service Account (FCM HTTP v1)</h2>
+      <div class="sub">Paste or upload the service account JSON from Firebase Console → Project settings → Service accounts. Stored privately on disk; never echoed back.</div>
+      <input type="file" id="fcmFile" accept=".json,application/json" style="margin-top: 8px;" onchange="loadFcmFile(event)" />
+      <textarea id="fcmJson" placeholder='{"type": "service_account", "project_id": "...", ...}'></textarea>
+      <div class="row" style="margin-top: 8px;">
+        <button class="primary" onclick="saveFcm()">Save Firebase credentials</button>
+      </div>
+      <div id="fcmMsg" class="msg"></div>
+    </div>
+
+    <div class="card">
+      <h2>Recent Events</h2>
+      <div id="eventsBox" class="events">No events yet.</div>
+    </div>
+  </div>
+
+  <script>
+    let pairExpiresAt = 0;
+
+    function fmtTime(unixSec) {
+      if (!unixSec) return "never";
+      return new Date(unixSec * 1000).toLocaleString();
+    }
+
+    function esc(text) {
+      return String(text || "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    async function api(path, options) {
+      const resp = await fetch(path, options);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      return data;
+    }
+
+    async function refresh() {
+      try {
+        const data = await api("api/status");
+        const w = data.watcher;
+        const dbEl = document.getElementById("doorbellStatus");
+        dbEl.textContent = `Doorbell: ${w.status}`;
+        dbEl.className = "pill " + (w.status === "idle" || w.status === "ring" || w.status === "onCall" ? "ok" : "warn");
+
+        const fcmEl = document.getElementById("fcmStatus");
+        fcmEl.textContent = w.fcm_configured ? `Firebase: ${w.fcm_project_id}` : "Firebase: Not configured";
+        fcmEl.className = "pill " + (w.fcm_configured ? "ok" : "warn");
+
+        document.getElementById("hostInfo").textContent =
+          w.doorbell_host ? `${w.doorbell_host} · poll ${w.poll_interval_seconds}s` : "";
+
+        const errEl = document.getElementById("statusError");
+        if (w.last_error) {
+          errEl.textContent = w.last_error;
+          errEl.style.display = "block";
+        } else {
+          errEl.style.display = "none";
+        }
+
+        const body = document.getElementById("devicesBody");
+        if (!data.devices.length) {
+          body.innerHTML = '<tr><td colspan="5" class="sub">No devices paired yet.</td></tr>';
+        } else {
+          body.innerHTML = data.devices.map(d => `
+            <tr>
+              <td><strong>${esc(d.name)}</strong></td>
+              <td><span class="pill ${d.alerts_enabled ? "ok" : ""}">${d.alerts_enabled ? "Active" : "Paused"}</span></td>
+              <td>${d.has_fcm_token ? "…" + esc(d.fcm_token_suffix) : "missing"}</td>
+              <td>${esc(fmtTime(d.last_seen))}</td>
+              <td>
+                <button onclick="sendTestPush('${esc(d.id)}')">Test</button>
+                <button class="danger" onclick="removeDevice('${esc(d.id)}')">Remove</button>
+              </td>
+            </tr>
+          `).join("");
+        }
+
+        const evBox = document.getElementById("eventsBox");
+        if (!data.events.length) {
+          evBox.textContent = "No events yet.";
+        } else {
+          evBox.innerHTML = data.events.map(e =>
+            `<div class="ev"><strong>${esc(fmtTime(e.timestamp))}</strong> [${esc(e.kind)}] ${esc(e.detail)}</div>`
+          ).join("");
+        }
+      } catch (err) {
+        document.getElementById("statusError").textContent = `Status error: ${err.message}`;
+        document.getElementById("statusError").style.display = "block";
+      }
+    }
+
+    async function generateCode() {
+      const msg = document.getElementById("pairMsg");
+      msg.className = "msg";
+      msg.textContent = "";
+      try {
+        const res = await api("api/pair-code", { method: "POST" });
+        document.getElementById("pairCode").textContent = res.code;
+        pairExpiresAt = res.expires_at;
+        document.getElementById("pairCodeWrap").style.display = "block";
+        updateCountdown();
+      } catch (err) {
+        msg.className = "msg err";
+        msg.textContent = err.message;
+      }
+    }
+
+    function updateCountdown() {
+      if (!pairExpiresAt) return;
+      const left = Math.max(0, pairExpiresAt - Math.floor(Date.now() / 1000));
+      document.getElementById("pairExpiry").textContent =
+        left > 0 ? `Expires in ${Math.floor(left / 60)}m ${left % 60}s (single use)` : "Expired — generate a new code.";
+    }
+
+    async function sendTestPush(deviceId) {
+      const msg = document.getElementById("pairMsg");
+      msg.className = "msg";
+      msg.textContent = "Sending test push…";
+      try {
+        const res = await api("api/test-push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(deviceId ? { device_id: deviceId } : {})
+        });
+        msg.className = res.failed ? "msg err" : "msg ok";
+        msg.textContent = `Sent: ${res.sent}, Failed: ${res.failed}` + (res.errors && res.errors.length ? ` (${res.errors.join("; ")})` : "");
+        refresh();
+      } catch (err) {
+        msg.className = "msg err";
+        msg.textContent = err.message;
+      }
+    }
+
+    async function removeDevice(id) {
+      try {
+        await api(`api/devices/${encodeURIComponent(id)}`, { method: "DELETE" });
+        refresh();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    function loadFcmFile(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => { document.getElementById("fcmJson").value = String(reader.result || ""); };
+      reader.readAsText(file);
+    }
+
+    async function saveFcm() {
+      const msg = document.getElementById("fcmMsg");
+      msg.className = "msg";
+      const raw = document.getElementById("fcmJson").value.trim();
+      if (!raw) {
+        msg.className = "msg err";
+        msg.textContent = "Paste or choose your service account JSON first.";
+        return;
+      }
+      try {
+        const res = await api("api/firebase-credentials", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: raw
+        });
+        document.getElementById("fcmJson").value = "";
+        msg.className = "msg ok";
+        msg.textContent = `Saved credentials for Firebase project "${res.project_id}".`;
+        refresh();
+      } catch (err) {
+        msg.className = "msg err";
+        msg.textContent = err.message;
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 5000);
+    setInterval(updateCountdown, 1000);
+  </script>
+</body>
+</html>

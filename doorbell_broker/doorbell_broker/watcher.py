@@ -1,0 +1,232 @@
+"""Continuous callStatus watcher that dispatches high-priority FCM pushes."""
+
+import asyncio
+import os
+import time
+import uuid
+
+import aiohttp
+
+from .isapi import AuthError, Doorbell, DoorbellError
+
+
+def _now_ms():
+    return int(time.time() * 1000)
+
+
+class DoorbellWatcher:
+    def __init__(
+        self,
+        storage,
+        doorbell_host="",
+        doorbell_user="",
+        doorbell_password="",
+        poll_interval=1.0,
+        fcm_client=None,
+        fire_ha_events=True,
+        supervisor_token=None,
+        ha_event_url="http://supervisor/core/api/events/doorbell_ring",
+        log_fn=None,
+    ):
+        self.storage = storage
+        self.doorbell_host = (doorbell_host or "").strip()
+        self.doorbell_user = (doorbell_user or "").strip()
+        self.doorbell_password = doorbell_password or ""
+        self.poll_interval = max(0.5, min(5.0, float(poll_interval)))
+        self.fcm_client = fcm_client
+        self.fire_ha_events = bool(fire_ha_events)
+        self.supervisor_token = (
+            supervisor_token if supervisor_token is not None else os.environ.get("SUPERVISOR_TOKEN", "")
+        )
+        self.ha_event_url = ha_event_url
+        self._log = log_fn or (lambda msg: print(msg, flush=True))
+
+        self.status = "not_configured" if not self.is_configured else "connecting"
+        self.last_poll_at = None
+        self.last_error = ""
+        self.active_call_id = ""
+        self._task = None
+        self._stop_event = asyncio.Event()
+        self._handled_by_call = {}
+
+    @property
+    def is_configured(self):
+        return bool(self.doorbell_host and self.doorbell_user and self.doorbell_password)
+
+    def set_fcm_client(self, fcm_client):
+        self.fcm_client = fcm_client
+
+    def snapshot(self):
+        return {
+            "configured": self.is_configured,
+            "doorbell_host": self.doorbell_host,
+            "status": self.status,
+            "last_poll_at": self.last_poll_at,
+            "last_error": self.last_error,
+            "active_call_id": self.active_call_id,
+            "poll_interval_seconds": self.poll_interval,
+            "fcm_configured": self.fcm_client is not None,
+            "fcm_project_id": self.fcm_client.config.project_id if self.fcm_client else "",
+        }
+
+    def start(self):
+        if self._task and not self._task.done():
+            return
+        self._stop_event = asyncio.Event()
+        self._task = asyncio.create_task(self._run_loop())
+
+    async def stop(self):
+        self._stop_event.set()
+        if self._task:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+    async def _run_loop(self):
+        if not self.is_configured:
+            self.status = "not_configured"
+            self.last_error = "Set doorbell_host, doorbell_user, and doorbell_password in add-on config."
+            self._log(self.last_error)
+            return
+
+        has_logged_in = False
+        auth_failures = 0
+        previous_status = None
+        async with Doorbell(self.doorbell_host, self.doorbell_user, self.doorbell_password) as doorbell:
+            while not self._stop_event.is_set():
+                wait = self.poll_interval
+                try:
+                    current = await doorbell.call_status()
+                    has_logged_in = True
+                    auth_failures = 0
+                    self.last_poll_at = int(time.time())
+                    self.last_error = ""
+                    await self._handle_status(previous_status, current)
+                    previous_status = current
+                    self.status = current
+                except AuthError as exc:
+                    auth_failures += 1
+                    self.last_error = str(exc)
+                    self._log(f"Doorbell auth rejected ({auth_failures}): {exc}")
+                    # Never keep trying bad credentials (avoids DS-KV6124 lockout).
+                    if not has_logged_in or auth_failures >= 2:
+                        self.status = "auth_error"
+                        self.storage.add_event("auth_error", "Doorbell login rejected; polling stopped.")
+                        return
+                    doorbell.login_blocked = False
+                    wait = 5.0
+                except DoorbellError as exc:
+                    self.last_error = str(exc)
+                    if previous_status == "ring":
+                        # Keep polling quietly without clearing active ring on one blip.
+                        self._log(f"Doorbell poll blip during ring: {exc}")
+                    else:
+                        self.status = "unreachable"
+                    wait = 3.0
+                try:
+                    await asyncio.wait_for(self._stop_event.wait(), timeout=wait)
+                except asyncio.TimeoutError:
+                    pass
+
+    async def _handle_status(self, previous_status, current):
+        if current == previous_status:
+            return
+        self._log(f"Doorbell status: {previous_status or 'start'} -> {current}")
+
+        if current == "ring":
+            call_id = uuid.uuid4().hex[:12]
+            self.active_call_id = call_id
+            self._handled_by_call.pop(call_id, None)
+            self.storage.add_event("ring", f"Doorbell ringing (call {call_id}).")
+            devices = self.storage.active_push_devices()
+            payload = {"action": "ring", "call_id": call_id, "sent_at": str(_now_ms())}
+            await asyncio.gather(
+                self._broadcast(devices, payload, ttl_seconds=45),
+                self._fire_ha_event(call_id),
+            )
+        elif previous_status == "ring" and current in ("idle", "onCall"):
+            call_id = self.active_call_id
+            self.active_call_id = ""
+            reason = "answered_elsewhere" if current == "onCall" else "missed"
+            if call_id:
+                self.storage.add_event("stop", f"Ring ended ({reason}, call {call_id}).")
+                exclude = self._handled_by_call.pop(call_id, None)
+                devices = self.storage.all_push_devices(exclude_device_id=exclude)
+                payload = {
+                    "action": "stop",
+                    "call_id": call_id,
+                    "reason": reason,
+                    "sent_at": str(_now_ms()),
+                }
+                await self._broadcast(devices, payload, ttl_seconds=30)
+
+    async def notify_call_handled(self, by_device_id, call_id, outcome):
+        if not call_id:
+            return {"sent": 0, "failed": 0}
+        self._handled_by_call[call_id] = by_device_id
+        self.storage.add_event("handled", f"Call {call_id} {outcome} by device {by_device_id[:6]}.")
+        devices = self.storage.all_push_devices(exclude_device_id=by_device_id)
+        payload = {
+            "action": "stop",
+            "call_id": call_id,
+            "reason": "answered_elsewhere",
+            "sent_at": str(_now_ms()),
+        }
+        return await self._broadcast(devices, payload, ttl_seconds=30)
+
+    async def send_test_ring(self, device_id=None):
+        if device_id:
+            target = self.storage.get_device_for_push(device_id)
+            devices = [target] if target else []
+        else:
+            devices = self.storage.active_push_devices()
+        call_id = f"test-{uuid.uuid4().hex[:8]}"
+        payload = {"action": "test_ring", "call_id": call_id, "sent_at": str(_now_ms())}
+        result = await self._broadcast(devices, payload, ttl_seconds=30)
+        self.storage.add_event(
+            "test_push",
+            f"Test push sent={result['sent']} failed={result['failed']} (call {call_id}).",
+        )
+        return result
+
+    async def _broadcast(self, devices, data, ttl_seconds):
+        if not devices:
+            return {"sent": 0, "failed": 0, "errors": ["No paired devices with push tokens."]}
+        if self.fcm_client is None:
+            msg = "Firebase credentials are not configured yet."
+            self.storage.add_event("push_error", msg)
+            return {"sent": 0, "failed": len(devices), "errors": [msg]}
+
+        results = await asyncio.gather(
+            *(self.fcm_client.send_data(d["fcm_token"], data, ttl_seconds=ttl_seconds) for d in devices)
+        )
+        sent = 0
+        failed = 0
+        errors = []
+        for device, result in zip(devices, results):
+            if result.ok:
+                sent += 1
+            else:
+                failed += 1
+                err_msg = f"{device['name']}: {result.error or f'HTTP {result.status}'}"
+                errors.append(err_msg)
+                self.storage.add_event("push_error", err_msg)
+                if result.invalid_token:
+                    self.storage.clear_push_token(device["id"])
+                    self._log(f"Cleared invalid FCM token for {device['name']}")
+        return {"sent": sent, "failed": failed, "errors": errors}
+
+    async def _fire_ha_event(self, call_id):
+        if not self.fire_ha_events or not self.supervisor_token:
+            return
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
+                async with session.post(
+                    self.ha_event_url,
+                    json={"call_id": call_id, "doorbell_host": self.doorbell_host},
+                    headers={"Authorization": f"Bearer {self.supervisor_token}"},
+                ) as resp:
+                    if resp.status >= 300:
+                        self._log(f"HA doorbell_ring event returned HTTP {resp.status}")
+        except aiohttp.ClientError as exc:
+            self._log(f"HA doorbell_ring event failed: {exc}")
