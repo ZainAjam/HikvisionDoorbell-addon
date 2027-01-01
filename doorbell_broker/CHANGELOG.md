@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed Home Assistant Ingress `"Ingress access only."` 403 error by allowing the `172.30.32.0/23` `hassio` network, IPv4-mapped IPv6 addresses, and loopback.
+- Logged blocked non-ingress client IPs for diagnostics.
+
 ## 0.2.0
 
 - Added Home Assistant add-on packaging (`config.yaml`, `build.yaml`, `Dockerfile`, `run.sh`).

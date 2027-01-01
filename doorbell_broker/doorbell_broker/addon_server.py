@@ -1,5 +1,6 @@
 """Home Assistant Ingress admin server (8099) and Bearer-authenticated phone API (8080)."""
 
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -9,8 +10,28 @@ from aiohttp import web
 from .fcm import FcmClient, FcmConfig
 
 STATIC_DIR = Path(__file__).parent / "addon_static"
-HA_INGRESS_PROXY_IP = "172.30.32.2"
-LOCAL_IPS = {"127.0.0.1", "::1"}
+HA_INGRESS_NETWORK = ipaddress.ip_network("172.30.32.0/23")
+
+
+def _is_allowed_ingress(remote, allowed_ips=None, has_supervisor_token=None):
+    if not remote:
+        return False
+    try:
+        addr = ipaddress.ip_address(remote)
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
+            addr = addr.ipv4_mapped
+    except ValueError:
+        return False
+
+    if allowed_ips is not None:
+        return remote in allowed_ips or str(addr) in allowed_ips
+
+    if has_supervisor_token is None:
+        has_supervisor_token = bool(os.environ.get("SUPERVISOR_TOKEN"))
+
+    if has_supervisor_token:
+        return addr in HA_INGRESS_NETWORK or addr.is_loopback
+    return addr.is_loopback
 
 
 def _extract_bearer(request):
@@ -38,13 +59,11 @@ def create_ingress_app(
     allowed_ips=None,
     fcm_client_factory=FcmClient,
 ):
-    if allowed_ips is None:
-        allowed_ips = {HA_INGRESS_PROXY_IP} if os.environ.get("SUPERVISOR_TOKEN") else LOCAL_IPS
-
     @web.middleware
     async def ingress_only(request, handler):
         remote = request.remote or ""
-        if allowed_ips is not None and remote not in allowed_ips:
+        if not _is_allowed_ingress(remote, allowed_ips=allowed_ips):
+            print(f"Blocked non-ingress admin request from {remote}", flush=True)
             raise web.HTTPForbidden(text="Ingress access only.")
         return await handler(request)
 
