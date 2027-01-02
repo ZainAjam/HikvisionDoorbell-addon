@@ -121,7 +121,14 @@ def create_ingress_app(
             except ValueError:
                 body = {}
         device_id = str(body.get("device_id", "")).strip() or None
-        result = await watcher.send_test_ring(device_id=device_id)
+        raw_ids = body.get("device_ids")
+        if isinstance(raw_ids, list):
+            device_ids = [str(i).strip() for i in raw_ids if str(i).strip()]
+            if not device_ids:
+                return web.json_response({"error": "Select at least one device."}, status=400)
+            result = await watcher.send_test_ring(device_ids=device_ids)
+        else:
+            result = await watcher.send_test_ring(device_id=device_id)
         return web.json_response(result, status=200 if result["failed"] == 0 else 502)
 
     async def api_delete_device(request):

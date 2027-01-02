@@ -138,6 +138,7 @@
       <div class="row" style="margin-top: 10px;">
         <button class="primary" onclick="generateCode()">Generate pairing code</button>
         <button onclick="sendTestPush()">Send test push to all</button>
+        <button id="testSelectedBtn" onclick="sendTestPushSelected()" disabled>Send test push to selected (0)</button>
       </div>
       <div id="pairCodeWrap" style="display:none;">
         <div id="pairCode" class="code-box">------</div>
@@ -152,7 +153,8 @@
       <table>
         <thead>
           <tr>
-            <th style="width: 72px;">Order</th>
+            <th style="width: 30px;"><input type="checkbox" id="selectAllDevices" title="Select all devices" onchange="toggleSelectAll(this.checked)" /></th>
+            <th style="width: 116px; white-space: nowrap;">Order</th>
             <th>Device</th>
             <th>Alerts</th>
             <th>Push Token</th>
@@ -161,7 +163,7 @@
           </tr>
         </thead>
         <tbody id="devicesBody">
-          <tr><td colspan="6" class="sub">No devices paired yet.</td></tr>
+          <tr><td colspan="7" class="sub">No devices paired yet.</td></tr>
         </tbody>
       </table>
       <div id="orderMsg" class="msg"></div>
@@ -270,11 +272,46 @@
     }
 
     let draggedDeviceId = null;
+    const selectedDeviceIds = new Set();
+
+    function updateSelectionUi() {
+      const devices = window._devices || [];
+      const validIds = new Set(devices.map(d => d.id));
+      for (const id of Array.from(selectedDeviceIds)) {
+        if (!validIds.has(id)) selectedDeviceIds.delete(id);
+      }
+      const count = selectedDeviceIds.size;
+      const btn = document.getElementById("testSelectedBtn");
+      if (btn) {
+        btn.textContent = `Send test push to selected (${count})`;
+        btn.disabled = count === 0;
+      }
+      const allBox = document.getElementById("selectAllDevices");
+      if (allBox) {
+        allBox.checked = devices.length > 0 && count === devices.length;
+        allBox.indeterminate = count > 0 && count < devices.length;
+      }
+    }
+
+    function toggleSelectDevice(id, checked) {
+      if (checked) selectedDeviceIds.add(id);
+      else selectedDeviceIds.delete(id);
+      updateSelectionUi();
+    }
+
+    function toggleSelectAll(checked) {
+      selectedDeviceIds.clear();
+      if (checked) {
+        (window._devices || []).forEach(d => selectedDeviceIds.add(d.id));
+      }
+      renderDevices(window._devices || []);
+    }
 
     function renderDevices(devices) {
       const body = document.getElementById("devicesBody");
       if (!devices.length) {
-        body.innerHTML = '<tr><td colspan="6" class="sub">No devices paired yet.</td></tr>';
+        body.innerHTML = '<tr><td colspan="7" class="sub">No devices paired yet.</td></tr>';
+        updateSelectionUi();
         return;
       }
       body.innerHTML = devices.map((d, idx) => `
@@ -285,6 +322,11 @@
             ondrop="onDrop(event, '${esc(d.id)}')"
             ondragend="onDragEnd(event)">
           <td>
+            <input type="checkbox" ${selectedDeviceIds.has(d.id) ? "checked" : ""}
+                   aria-label="Select ${esc(d.name)}"
+                   onchange="toggleSelectDevice('${esc(d.id)}', this.checked)" />
+          </td>
+          <td style="white-space: nowrap;">
             <span class="drag-handle" title="Drag to reorder">⠿</span>
             <span class="sub" style="margin-right:4px;">${idx + 1}</span>
             <button class="order-btn" title="Move up" onclick="moveDevice(${idx}, -1)" ${idx === 0 ? "disabled" : ""}>↑</button>
@@ -300,6 +342,7 @@
           </td>
         </tr>
       `).join("");
+      updateSelectionUi();
     }
 
     function onDragStart(event, id) {
@@ -394,6 +437,27 @@
       const left = Math.max(0, pairExpiresAt - Math.floor(Date.now() / 1000));
       document.getElementById("pairExpiry").textContent =
         left > 0 ? `Expires in ${Math.floor(left / 60)}m ${left % 60}s (single use)` : "Expired — generate a new code.";
+    }
+
+    async function sendTestPushSelected() {
+      const ids = Array.from(selectedDeviceIds);
+      if (!ids.length) return;
+      const msg = document.getElementById("pairMsg");
+      msg.className = "msg";
+      msg.textContent = `Sending test push to ${ids.length} selected device(s)…`;
+      try {
+        const res = await api("api/test-push", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ device_ids: ids })
+        });
+        msg.className = res.failed ? "msg err" : "msg ok";
+        msg.textContent = `Sent: ${res.sent}, Failed: ${res.failed}` + (res.errors && res.errors.length ? ` (${res.errors.join("; ")})` : "");
+        refresh();
+      } catch (err) {
+        msg.className = "msg err";
+        msg.textContent = err.message;
+      }
     }
 
     async function sendTestPush(deviceId) {

@@ -405,8 +405,12 @@ class DoorbellWatcher:
         }
         return await self._broadcast(devices, payload, ttl_seconds=30)
 
-    async def send_test_ring(self, device_id=None):
-        if device_id:
+    async def send_test_ring(self, device_id=None, device_ids=None):
+        if device_ids is not None:
+            wanted = {str(i).strip() for i in device_ids if str(i).strip()}
+            # Preserve the user-configured sort_order when sending to multiple selected devices.
+            devices = [d for d in self.storage.all_push_devices() if d["id"] in wanted]
+        elif device_id:
             target = self.storage.get_device_for_push(device_id)
             devices = [target] if target else []
         else:

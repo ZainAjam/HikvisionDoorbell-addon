@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.11
+
+- Added multi-select checkboxes (plus select-all header checkbox) in **Paired Devices** and a **`Send test push to selected (N)`** button (`POST /api/test-push` with `device_ids`) that sends in your configured priority order.
+- Widened the **Order** column (`white-space: nowrap`) so the drag handle, position number, and `↑`/`↓` buttons stay cleanly on a single row.
+
 ## 0.7.10
 
 - Fixed `Status error: HTTP 500` on the Ingress admin page by moving `_current_audio_owner` to module scope and sharing active test-audio owner state on `watcher` between both apps.
