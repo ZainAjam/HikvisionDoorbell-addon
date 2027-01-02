@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.7
+
+- Fixed HTTP 500 (`NameError: name 'asyncio' is not defined`) when answering a test ring with 2+ paired devices.
+
 ## 0.7.6
 
 - Added drag-and-drop notification ordering (plus `↑`/`↓` buttons for touch devices) in the **Paired Devices** table (`PUT /api/devices/order`).
