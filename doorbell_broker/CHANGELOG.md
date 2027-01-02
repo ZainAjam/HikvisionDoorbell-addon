@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.3
+
+- Fixed DS-KV6124 `Invalid Content / badJsonContent` error when creating or editing keypad PINs (including One-time and Temporary PINs on single doors) by always sending `"RightPlan": []` as required by the doorbell firmware.
+
+## 0.7.2
+
+- Updated `PUT /api/pins/{employee_no}` to fetch the existing `UserInfo` record and send a complete merged payload instead of a partial dict.
+- Set `"RightPlan": []` for permanent users and added `"localUIRight": false` to match DS-KV6124 defaults.
+
+## 0.7.1
+
+- Added support for renaming Person ID (`employeeNo`) when editing an existing PIN code (creates the updated record, removes the old ID, and migrates metadata).
+
+## 0.7.0
+
+- Added Bearer-authenticated keypad PIN management API (`GET/POST /api/pins`, `PUT/DELETE /api/pins/{employee_no}`, `POST /api/pins/cleanup`).
+- Added `access_pins` SQLite metadata table to track **Long-life**, **Temporary**, and **One-time** PINs and automatically purge expired PINs.
+- Automatically hides and protects Hik-Connect share accounts from editing or deletion.
+
+## 0.6.0
+
+- Added shared SQLite **Call History** (`GET /api/call-history`, `DELETE /api/call-history`) with `answered`, `rejected`, `missed`, and `answered_by` device name (also broadcast in FCM `stop` pushes).
+- Added automatic bell-press camera snapshot capture (`GET /ISAPI/Streaming/channels/<ch>/picture`, served via `GET /api/call-history/{call_id}/snapshot`).
+- Added configurable retention options in Home Assistant add-on settings: `history_retention_days` (default `30`, range `1–365`) and `snapshot_retention_days` (default `7`, range `1–365`).
+
 ## 0.5.2
 
 - Renamed the Home Assistant add-on across the Ingress UI, configuration, logs, and docs to **Hik Doorbell Broker** (kept `slug: doorbell_broker` so existing installs upgrade in place and preserve `/data`).
