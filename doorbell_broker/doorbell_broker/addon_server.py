@@ -344,6 +344,39 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             return web.json_response({"error": "Audio relay is not available on this broker."}, status=503)
         return await audio_bridge.handle_websocket(request, device)
 
+    async def call_history(request):
+        require_device(request)
+        try:
+            limit = int(request.query.get("limit", "100"))
+        except ValueError:
+            limit = 100
+        return web.json_response({"history": storage.list_call_history(limit=limit)})
+
+    async def call_history_snapshot(request):
+        require_device(request)
+        call_id = request.match_info["call_id"]
+        filename = storage.get_call_snapshot_file(call_id)
+        if not filename or watcher.snapshots_dir is None:
+            return web.json_response({"error": "Snapshot not found."}, status=404)
+        target = watcher.snapshots_dir / Path(filename).name
+        if not target.is_file():
+            return web.json_response({"error": "Snapshot file missing."}, status=404)
+        return web.FileResponse(target, headers={"Content-Type": "image/jpeg"})
+
+    async def clear_call_history(request):
+        device = require_device(request)
+        files = storage.clear_call_history()
+        if watcher.snapshots_dir is not None:
+            for name in files:
+                target = watcher.snapshots_dir / Path(name).name
+                try:
+                    if target.is_file():
+                        target.unlink()
+                except OSError:
+                    pass
+        storage.add_event("history_cleared", f"{device['name']} cleared shared call history.")
+        return web.json_response({"ok": True})
+
     async def unpair(request):
         device = require_device(request)
         storage.remove_device(device["id"])
@@ -370,6 +403,9 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             web.post("/api/call/video-token", call_video_token),
             web.get("/api/call/video", call_video_stream),
             web.get("/api/call/audio", call_audio_ws),
+            web.get("/api/call-history", call_history),
+            web.get("/api/call-history/{call_id}/snapshot", call_history_snapshot),
+            web.delete("/api/call-history", clear_call_history),
             web.delete("/api/device", unpair),
         ]
     )

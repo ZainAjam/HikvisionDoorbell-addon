@@ -139,6 +139,31 @@ class Doorbell:
     async def call_status(self):
         return parse_call_status(await self.request("GET", "/ISAPI/VideoIntercom/callStatus?format=json"))
 
+    async def snapshot(self, channel="102"):
+        """Downloads a single JPEG snapshot using a fresh Digest challenge."""
+        if self.login_blocked:
+            raise AuthError("stopped after a rejected login")
+        path = f"/ISAPI/Streaming/channels/{channel}/picture"
+        url = f"http://{self.host}{path}"
+        try:
+            async with self._session.request("GET", url, allow_redirects=False) as first:
+                status, challenge = first.status, first.headers.get("WWW-Authenticate")
+                data = await first.read()
+            if status == 401:
+                headers = {"Authorization": self.authorization(challenge, "GET", path)}
+                async with self._session.request(
+                    "GET", url, headers=headers, allow_redirects=False
+                ) as reply:
+                    status = reply.status
+                    data = await reply.read()
+                if status == 401:
+                    raise self.block_login()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as error:
+            raise DoorbellError(f"GET {path}: {type(error).__name__} {error}".strip()) from error
+        if not 200 <= status < 300 or not data:
+            raise DoorbellError(f"Snapshot HTTP {status}")
+        return data
+
     async def call_signal(self, command):
         await self.request("PUT", "/ISAPI/VideoIntercom/callSignal?format=json",
                            '{"CallSignal":{"cmdType":"%s"}}' % command, "application/json")

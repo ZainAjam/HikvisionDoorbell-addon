@@ -1,7 +1,7 @@
 configuration:
   doorbell_host:
     name: Doorbell host
-    description: Local IP address of the Hikvision DS-KV6124 door station (e.g. 192.168.1.100).
+    description: Local IP address of the Hikvision DS-KV6124 door station (e.g. 192.168.110.15).
   doorbell_user:
     name: Doorbell admin user
     description: Admin HTTP Digest username kept on the broker for ring polling, commands, relays, and audio relay.
@@ -35,6 +35,12 @@ configuration:
   fire_ha_events:
     name: Fire Home Assistant events
     description: Emit a doorbell_ring event inside Home Assistant when the doorbell is pressed.
+  history_retention_days:
+    name: Call history retention (days)
+    description: How many days to keep shared call history entries (answered, rejected, missed) on the broker (1 to 365).
+  snapshot_retention_days:
+    name: Snapshot retention (days)
+    description: How many days to keep bell-press camera snapshots on the broker (1 to 365). Older entries remain without their photo until history retention expires.
   firebase_credentials_file:
     name: Firebase credentials file
     description: Optional path to a Firebase service account JSON inside the add-on config directory (or upload via the Hik Doorbell Broker page).

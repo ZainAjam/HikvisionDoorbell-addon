@@ -53,6 +53,14 @@ class BrokerStorage:
                     kind TEXT NOT NULL,
                     detail TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS call_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    call_id TEXT NOT NULL UNIQUE,
+                    timestamp INTEGER NOT NULL,
+                    outcome TEXT NOT NULL,
+                    answered_by TEXT NOT NULL DEFAULT '',
+                    snapshot_file TEXT NOT NULL DEFAULT ''
+                );
                 """
             )
 
@@ -241,3 +249,138 @@ class BrokerStorage:
             }
             for row in rows
         ]
+
+    def record_call_history(self, call_id, outcome="missed", answered_by="", snapshot_file="", timestamp=None):
+        ts = int(timestamp if timestamp is not None else time.time())
+        clean_id = str(call_id or "").strip()[:64]
+        if not clean_id:
+            return
+        clean_outcome = str(outcome or "missed").strip().lower()
+        if clean_outcome not in ("answered", "rejected", "missed"):
+            clean_outcome = "missed"
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO call_history (call_id, timestamp, outcome, answered_by, snapshot_file)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(call_id) DO UPDATE SET
+                    outcome = excluded.outcome,
+                    answered_by = CASE WHEN excluded.answered_by != '' THEN excluded.answered_by ELSE call_history.answered_by END,
+                    snapshot_file = CASE WHEN excluded.snapshot_file != '' THEN excluded.snapshot_file ELSE call_history.snapshot_file END
+                """,
+                (clean_id, ts, clean_outcome, str(answered_by or "")[:80], str(snapshot_file or "")[:160]),
+            )
+
+    def update_call_outcome(self, call_id, outcome, answered_by=""):
+        clean_id = str(call_id or "").strip()[:64]
+        if not clean_id:
+            return
+        clean_outcome = str(outcome or "missed").strip().lower()
+        if clean_outcome not in ("answered", "rejected", "missed"):
+            clean_outcome = "missed"
+        with self._conn:
+            row = self._conn.execute(
+                "SELECT outcome FROM call_history WHERE call_id = ?", (clean_id,)
+            ).fetchone()
+            if not row:
+                self._conn.execute(
+                    "INSERT INTO call_history (call_id, timestamp, outcome, answered_by, snapshot_file) "
+                    "VALUES (?, ?, ?, ?, '')",
+                    (clean_id, int(time.time()), clean_outcome, str(answered_by or "")[:80]),
+                )
+                return
+            # Never overwrite an already-answered call with missed.
+            if row["outcome"] == "answered" and clean_outcome == "missed":
+                return
+            self._conn.execute(
+                """
+                UPDATE call_history
+                SET outcome = ?,
+                    answered_by = CASE WHEN ? != '' THEN ? ELSE answered_by END
+                WHERE call_id = ?
+                """,
+                (clean_outcome, str(answered_by or "")[:80], str(answered_by or "")[:80], clean_id),
+            )
+
+    def update_call_snapshot(self, call_id, snapshot_file):
+        clean_id = str(call_id or "").strip()[:64]
+        if not clean_id or not snapshot_file:
+            return
+        with self._conn:
+            self._conn.execute(
+                "UPDATE call_history SET snapshot_file = ? WHERE call_id = ?",
+                (str(snapshot_file)[:160], clean_id),
+            )
+
+    def list_call_history(self, limit=200):
+        rows = self._conn.execute(
+            "SELECT call_id, timestamp, outcome, answered_by, snapshot_file "
+            "FROM call_history ORDER BY timestamp DESC, id DESC LIMIT ?",
+            (max(1, min(500, int(limit))),),
+        ).fetchall()
+        return [
+            {
+                "call_id": row["call_id"],
+                "timestamp": row["timestamp"],
+                "outcome": row["outcome"],
+                "answered_by": row["answered_by"],
+                "has_snapshot": bool(row["snapshot_file"]),
+            }
+            for row in rows
+        ]
+
+    def count_call_history(self):
+        row = self._conn.execute("SELECT COUNT(*) AS cnt FROM call_history").fetchone()
+        return int(row["cnt"]) if row else 0
+
+    def get_call_snapshot_file(self, call_id):
+        row = self._conn.execute(
+            "SELECT snapshot_file FROM call_history WHERE call_id = ?",
+            (str(call_id or "").strip()[:64],),
+        ).fetchone()
+        return row["snapshot_file"] if row and row["snapshot_file"] else ""
+
+    def clear_call_history(self):
+        rows = self._conn.execute(
+            "SELECT snapshot_file FROM call_history WHERE snapshot_file != ''"
+        ).fetchall()
+        files = [r["snapshot_file"] for r in rows]
+        with self._conn:
+            self._conn.execute("DELETE FROM call_history")
+        return files
+
+    def prune_call_history(self, history_days=30, snapshot_days=7, snapshots_dir=None):
+        now = int(time.time())
+        history_cutoff = now - max(1, int(history_days)) * 86400
+        snapshot_cutoff = now - max(1, int(snapshot_days)) * 86400
+        expired_history_files = [
+            r["snapshot_file"]
+            for r in self._conn.execute(
+                "SELECT snapshot_file FROM call_history WHERE timestamp < ? AND snapshot_file != ''",
+                (history_cutoff,),
+            ).fetchall()
+        ]
+        expired_snapshot_files = [
+            r["snapshot_file"]
+            for r in self._conn.execute(
+                "SELECT snapshot_file FROM call_history WHERE timestamp < ? AND snapshot_file != ''",
+                (snapshot_cutoff,),
+            ).fetchall()
+        ]
+        with self._conn:
+            self._conn.execute("DELETE FROM call_history WHERE timestamp < ?", (history_cutoff,))
+            self._conn.execute(
+                "UPDATE call_history SET snapshot_file = '' WHERE timestamp < ?",
+                (snapshot_cutoff,),
+            )
+        removed = set(expired_history_files) | set(expired_snapshot_files)
+        if snapshots_dir is not None:
+            base = Path(snapshots_dir)
+            for name in removed:
+                target = base / Path(name).name
+                try:
+                    if target.is_file():
+                        target.unlink()
+                except OSError:
+                    pass
+        return len(removed)

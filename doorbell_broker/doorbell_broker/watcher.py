@@ -40,6 +40,9 @@ class DoorbellWatcher:
         fire_ha_events=True,
         supervisor_token=None,
         ha_event_url="http://supervisor/core/api/events/doorbell_ring",
+        snapshots_dir=None,
+        history_retention_days=30,
+        snapshot_retention_days=7,
         log_fn=None,
     ):
         self.storage = storage
@@ -56,6 +59,9 @@ class DoorbellWatcher:
             supervisor_token if supervisor_token is not None else _read_supervisor_token()
         )
         self.ha_event_url = ha_event_url
+        self.snapshots_dir = Path(snapshots_dir) if snapshots_dir else None
+        self.history_retention_days = max(1, min(365, int(history_retention_days)))
+        self.snapshot_retention_days = max(1, min(365, int(snapshot_retention_days)))
         self._log = log_fn or (lambda msg: print(msg, flush=True))
 
         self.status = "not_configured" if not self.is_configured else "connecting"
@@ -117,6 +123,9 @@ class DoorbellWatcher:
             "active_call_id": self.active_call_id,
             "poll_interval_seconds": self.poll_interval,
             "polling_paused": self.is_polling_paused,
+            "history_retention_days": self.history_retention_days,
+            "snapshot_retention_days": self.snapshot_retention_days,
+            "call_history_count": self.storage.count_call_history(),
             "fcm_configured": self.fcm_client is not None,
             "fcm_project_id": self.fcm_client.config.project_id if self.fcm_client else "",
         }
@@ -159,7 +168,7 @@ class DoorbellWatcher:
                     auth_failures = 0
                     self.last_poll_at = int(time.time())
                     self.last_error = ""
-                    await self._handle_status(previous_status, current)
+                    await self._handle_status(previous_status, current, doorbell=doorbell)
                     previous_status = current
                     self.status = current
                 except AuthError as exc:
@@ -186,7 +195,25 @@ class DoorbellWatcher:
                 except asyncio.TimeoutError:
                     pass
 
-    async def _handle_status(self, previous_status, current):
+    async def _capture_ring_snapshot(self, doorbell, call_id):
+        if self.snapshots_dir is None:
+            return ""
+        try:
+            data = await doorbell.snapshot(self.video_channel)
+            if not data:
+                return ""
+            self.snapshots_dir.mkdir(parents=True, exist_ok=True)
+            filename = f"{call_id}.jpg"
+            (self.snapshots_dir / filename).write_bytes(data)
+            return filename
+        except DoorbellError as exc:
+            self._log(f"Snapshot capture failed for call {call_id}: {exc}")
+            return ""
+        except OSError as exc:
+            self._log(f"Snapshot save failed for call {call_id}: {exc}")
+            return ""
+
+    async def _handle_status(self, previous_status, current, doorbell=None):
         if current == previous_status:
             return
         self._log(f"Doorbell status: {previous_status or 'start'} -> {current}")
@@ -195,18 +222,35 @@ class DoorbellWatcher:
             call_id = uuid.uuid4().hex[:12]
             self.active_call_id = call_id
             self._handled_by_call.pop(call_id, None)
+            self.storage.record_call_history(call_id, outcome="missed")
             self.storage.add_event("ring", f"Doorbell ringing (call {call_id}).")
             devices = self.storage.active_push_devices()
             payload = {"action": "ring", "call_id": call_id, "sent_at": str(_now_ms())}
-            await asyncio.gather(
+            tasks = [
                 self._broadcast(devices, payload, ttl_seconds=45),
                 self._fire_ha_event(call_id),
+            ]
+            if doorbell is not None and self.snapshots_dir is not None:
+                async def _snap_and_store():
+                    fname = await self._capture_ring_snapshot(doorbell, call_id)
+                    if fname:
+                        self.storage.update_call_snapshot(call_id, fname)
+                tasks.append(_snap_and_store())
+            await asyncio.gather(*tasks)
+            self.storage.prune_call_history(
+                self.history_retention_days,
+                self.snapshot_retention_days,
+                self.snapshots_dir,
             )
         elif previous_status == "ring" and current in ("idle", "onCall"):
             call_id = self.active_call_id
             self.active_call_id = ""
             reason = "answered_elsewhere" if current == "onCall" else "missed"
             if call_id:
+                if current == "onCall":
+                    self.storage.update_call_outcome(
+                        call_id, "answered", answered_by="Indoor Station / Hik-Connect"
+                    )
                 self.storage.add_event("stop", f"Ring ended ({reason}, call {call_id}).")
                 exclude = self._handled_by_call.pop(call_id, None)
                 devices = self.storage.all_push_devices(exclude_device_id=exclude)
@@ -234,12 +278,14 @@ class DoorbellWatcher:
             self._handled_by_call[effective_id] = device["id"]
             self._call_hold_until = time.monotonic() + 240.0
 
+        self.storage.update_call_outcome(effective_id, "answered", answered_by=device["name"])
         self.storage.add_event("answered", f"{device['name']} answered call {effective_id}.")
         others = self.storage.all_push_devices(exclude_device_id=device["id"])
         stop_payload = {
             "action": "stop",
             "call_id": effective_id,
             "reason": "answered_elsewhere",
+            "answered_by": device["name"],
             "sent_at": str(_now_ms()),
         }
         # Notify other phones promptly while running the S3 answer->hangUp sequence.
@@ -294,6 +340,7 @@ class DoorbellWatcher:
             if effective_id and self._answered_call_id == effective_id:
                 self._answered_call_id = ""
                 self._answered_by_device = ""
+        self.storage.update_call_outcome(effective_id or "active", "rejected")
         self.storage.add_event("rejected", f"{device['name']} rejected call {effective_id or 'active'}.")
         if effective_id:
             self._handled_by_call[effective_id] = device["id"]

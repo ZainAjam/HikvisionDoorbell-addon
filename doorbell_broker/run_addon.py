@@ -35,6 +35,8 @@ def load_options(args):
         "turn_password": opts.get("turn_password", "") or "",
         "poll_interval": float(opts.get("poll_interval_seconds", 1.0)),
         "fire_ha_events": bool(opts.get("fire_ha_events", True)),
+        "history_retention_days": max(1, min(365, int(opts.get("history_retention_days", 30)))),
+        "snapshot_retention_days": max(1, min(365, int(opts.get("snapshot_retention_days", 7)))),
         "firebase_credentials_file": (
             args.firebase_json if args.firebase_json is not None else opts.get("firebase_credentials_file", "")
         ),
@@ -65,6 +67,13 @@ async def run(args):
     opts = load_options(args)
 
     storage = BrokerStorage(data_dir / "broker.db")
+    snapshots_dir = data_dir / "snapshots"
+    snapshots_dir.mkdir(parents=True, exist_ok=True)
+    storage.prune_call_history(
+        opts["history_retention_days"],
+        opts["snapshot_retention_days"],
+        snapshots_dir,
+    )
     fcm_client = load_fcm_client(opts["firebase_credentials_file"], firebase_save_path)
     watcher = DoorbellWatcher(
         storage=storage,
@@ -77,6 +86,9 @@ async def run(args):
         poll_interval=opts["poll_interval"],
         fcm_client=fcm_client,
         fire_ha_events=opts["fire_ha_events"],
+        snapshots_dir=snapshots_dir,
+        history_retention_days=opts["history_retention_days"],
+        snapshot_retention_days=opts["snapshot_retention_days"],
     )
     media_relay = Go2RtcRelay(
         data_dir=data_dir,

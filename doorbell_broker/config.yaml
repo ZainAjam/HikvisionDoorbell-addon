@@ -1,8 +1,8 @@
 name: Hik Doorbell Broker
 slug: doorbell_broker
-version: "0.5.2"
+version: "0.6.0"
 description: Watches the Hikvision DS-KV6124 door station and sends high-priority FCM push alerts to paired Android phones
-url: https://github.com/ZainAjam/HikvisionDoorbell-addon
+url: https://github.com/ZainAjam/HikvisionDoorbell
 arch:
   - aarch64
   - amd64
@@ -37,6 +37,8 @@ options:
   turn_password: ""
   poll_interval_seconds: 1.0
   fire_ha_events: true
+  history_retention_days: 30
+  snapshot_retention_days: 7
   firebase_credentials_file: "/config/firebase-service-account.json"
 schema:
   doorbell_host: str
@@ -51,4 +53,6 @@ schema:
   turn_password: password?
   poll_interval_seconds: float(0.5,5.0)
   fire_ha_events: bool
+  history_retention_days: int(1,365)
+  snapshot_retention_days: int(1,365)
   firebase_credentials_file: str
