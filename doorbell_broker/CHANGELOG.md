@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.16
+
+- Added configurable **`Ring Duration`** (`ring_timeout_seconds`, default `30 s`, range `10–120 s`) to **Runtime Settings** in the Web UI and included it in `ring`/`test_ring` FCM pushes.
+- Added `answered_by` device name to `reject_call` `stop` pushes so other phones show who rejected the call.
+
 ## 0.7.15
 
 - Added **`Rename`** button in **Paired Devices** (`PUT /api/devices/{device_id}`) so you can give paired phones and tablets friendly names (shown in Call History, events, and audio-owner messages).

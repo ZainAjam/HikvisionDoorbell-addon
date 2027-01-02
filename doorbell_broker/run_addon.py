@@ -37,6 +37,7 @@ def load_options(args):
         "fire_ha_events": bool(opts.get("fire_ha_events", True)),
         "history_retention_days": max(1, min(365, int(opts.get("history_retention_days", 30)))),
         "snapshot_retention_days": max(1, min(365, int(opts.get("snapshot_retention_days", 7)))),
+        "ring_timeout_seconds": max(10, min(120, int(opts.get("ring_timeout_seconds", 30)))),
         "firebase_credentials_file": (
             args.firebase_json if args.firebase_json is not None else opts.get("firebase_credentials_file", "")
         ),
@@ -79,6 +80,8 @@ async def run(args):
             opts["history_retention_days"] = max(1, min(365, int(saved["history_retention_days"])))
         if "snapshot_retention_days" in saved:
             opts["snapshot_retention_days"] = max(1, min(365, int(saved["snapshot_retention_days"])))
+        if "ring_timeout_seconds" in saved:
+            opts["ring_timeout_seconds"] = max(10, min(120, int(saved["ring_timeout_seconds"])))
     snapshots_dir = data_dir / "snapshots"
     snapshots_dir.mkdir(parents=True, exist_ok=True)
     storage.prune_call_history(
@@ -101,6 +104,7 @@ async def run(args):
         snapshots_dir=snapshots_dir,
         history_retention_days=opts["history_retention_days"],
         snapshot_retention_days=opts["snapshot_retention_days"],
+        ring_timeout_seconds=opts["ring_timeout_seconds"],
     )
     media_relay = Go2RtcRelay(
         data_dir=data_dir,

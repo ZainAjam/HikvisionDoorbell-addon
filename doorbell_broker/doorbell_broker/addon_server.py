@@ -172,6 +172,7 @@ def create_ingress_app(
             "fire_ha_events": bool(watcher.fire_ha_events),
             "history_retention_days": watcher.history_retention_days,
             "snapshot_retention_days": watcher.snapshot_retention_days,
+            "ring_timeout_seconds": watcher.ring_timeout_seconds,
         }
 
     async def api_get_settings(_request):
@@ -186,6 +187,7 @@ def create_ingress_app(
             poll_interval = max(0.5, min(5.0, float(body.get("poll_interval_seconds", watcher.poll_interval))))
             history_days = max(1, min(365, int(body.get("history_retention_days", watcher.history_retention_days))))
             snapshot_days = max(1, min(365, int(body.get("snapshot_retention_days", watcher.snapshot_retention_days))))
+            ring_timeout = max(10, min(120, int(body.get("ring_timeout_seconds", watcher.ring_timeout_seconds))))
         except (ValueError, TypeError):
             return web.json_response({"error": "Invalid numeric setting."}, status=400)
 
@@ -198,6 +200,7 @@ def create_ingress_app(
             "fire_ha_events": fire_ha_events,
             "history_retention_days": history_days,
             "snapshot_retention_days": snapshot_days,
+            "ring_timeout_seconds": ring_timeout,
         }
         storage.save_settings(saved_values)
 
@@ -214,6 +217,7 @@ def create_ingress_app(
         watcher.fire_ha_events = fire_ha_events
         watcher.history_retention_days = history_days
         watcher.snapshot_retention_days = snapshot_days
+        watcher.ring_timeout_seconds = ring_timeout
         storage.prune_call_history(history_days, snapshot_days, watcher.snapshots_dir)
         storage.add_event("settings", "Updated runtime broker settings from Web UI.")
         return web.json_response({"ok": True, "settings": _current_ui_settings(), "relay_restarted": relay_changed})

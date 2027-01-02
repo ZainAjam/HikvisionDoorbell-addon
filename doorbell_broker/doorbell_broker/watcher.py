@@ -43,6 +43,7 @@ class DoorbellWatcher:
         snapshots_dir=None,
         history_retention_days=30,
         snapshot_retention_days=7,
+        ring_timeout_seconds=30,
         log_fn=None,
     ):
         self.storage = storage
@@ -62,6 +63,7 @@ class DoorbellWatcher:
         self.snapshots_dir = Path(snapshots_dir) if snapshots_dir else None
         self.history_retention_days = max(1, min(365, int(history_retention_days)))
         self.snapshot_retention_days = max(1, min(365, int(snapshot_retention_days)))
+        self.ring_timeout_seconds = max(10, min(120, int(ring_timeout_seconds)))
         self._log = log_fn or (lambda msg: print(msg, flush=True))
 
         self.status = "not_configured" if not self.is_configured else "connecting"
@@ -125,6 +127,7 @@ class DoorbellWatcher:
             "polling_paused": self.is_polling_paused,
             "history_retention_days": self.history_retention_days,
             "snapshot_retention_days": self.snapshot_retention_days,
+            "ring_timeout_seconds": self.ring_timeout_seconds,
             "call_history_count": self.storage.count_call_history(),
             "fcm_configured": self.fcm_client is not None,
             "fcm_project_id": self.fcm_client.config.project_id if self.fcm_client else "",
@@ -225,7 +228,12 @@ class DoorbellWatcher:
             self.storage.record_call_history(call_id, outcome="missed")
             self.storage.add_event("ring", f"Doorbell ringing (call {call_id}).")
             devices = self.storage.active_push_devices()
-            payload = {"action": "ring", "call_id": call_id, "sent_at": str(_now_ms())}
+            payload = {
+                "action": "ring",
+                "call_id": call_id,
+                "ring_timeout_seconds": str(self.ring_timeout_seconds),
+                "sent_at": str(_now_ms()),
+            }
             tasks = [
                 self._broadcast(devices, payload, ttl_seconds=45),
                 self._fire_ha_event(call_id),
@@ -349,6 +357,7 @@ class DoorbellWatcher:
                 "action": "stop",
                 "call_id": effective_id,
                 "reason": "rejected",
+                "answered_by": device["name"],
                 "sent_at": str(_now_ms()),
             }
             await self._broadcast(others, payload, ttl_seconds=30)
@@ -416,8 +425,13 @@ class DoorbellWatcher:
         else:
             devices = self.storage.active_push_devices()
         call_id = f"test-{uuid.uuid4().hex[:8]}"
-        payload = {"action": "test_ring", "call_id": call_id, "sent_at": str(_now_ms())}
-        result = await self._broadcast(devices, payload, ttl_seconds=30)
+        payload = {
+            "action": "test_ring",
+            "call_id": call_id,
+            "ring_timeout_seconds": str(self.ring_timeout_seconds),
+            "sent_at": str(_now_ms()),
+        }
+        result = await self._broadcast(devices, payload, ttl_seconds=self.ring_timeout_seconds)
         self.storage.add_event(
             "test_push",
             f"Test push sent={result['sent']} failed={result['failed']} (call {call_id}).",
