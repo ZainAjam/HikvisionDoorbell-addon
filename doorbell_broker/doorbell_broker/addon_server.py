@@ -152,17 +152,11 @@ def create_ingress_app(
 
     def _current_ui_settings():
         return {
-            "doorbell_host": watcher.doorbell_host,
-            "doorbell_user": watcher.doorbell_user,
-            "phone_doorbell_user": watcher.phone_doorbell_user,
             "video_channel": watcher.video_channel,
             "poll_interval_seconds": watcher.poll_interval,
             "fire_ha_events": bool(watcher.fire_ha_events),
             "history_retention_days": watcher.history_retention_days,
             "snapshot_retention_days": watcher.snapshot_retention_days,
-            "webrtc_public_host": media_relay.webrtc_public_host if media_relay else "",
-            "turn_url": media_relay.turn_url if media_relay else "",
-            "turn_username": media_relay.turn_username if media_relay else "",
         }
 
     async def api_get_settings(_request):
@@ -180,59 +174,33 @@ def create_ingress_app(
         except (ValueError, TypeError):
             return web.json_response({"error": "Invalid numeric setting."}, status=400)
 
-        doorbell_host = str(body.get("doorbell_host", watcher.doorbell_host)).strip()
-        doorbell_user = str(body.get("doorbell_user", watcher.doorbell_user)).strip()
-        phone_user = str(body.get("phone_doorbell_user", watcher.phone_doorbell_user)).strip()
         video_channel = str(body.get("video_channel", watcher.video_channel)).strip() or "102"
         fire_ha_events = bool(body.get("fire_ha_events", watcher.fire_ha_events))
-        webrtc_public_host = str(body.get("webrtc_public_host", media_relay.webrtc_public_host if media_relay else "")).strip()
-        turn_url = str(body.get("turn_url", media_relay.turn_url if media_relay else "")).strip()
-        turn_username = str(body.get("turn_username", media_relay.turn_username if media_relay else "")).strip()
 
         saved_values = {
-            "doorbell_host": doorbell_host,
-            "doorbell_user": doorbell_user,
-            "phone_doorbell_user": phone_user,
             "video_channel": video_channel,
             "poll_interval_seconds": poll_interval,
             "fire_ha_events": fire_ha_events,
             "history_retention_days": history_days,
             "snapshot_retention_days": snapshot_days,
-            "webrtc_public_host": webrtc_public_host,
-            "turn_url": turn_url,
-            "turn_username": turn_username,
         }
         storage.save_settings(saved_values)
 
         relay_changed = False
         if media_relay is not None:
-            relay_changed = (
-                media_relay.doorbell_host != doorbell_host
-                or media_relay.video_channel != video_channel
-                or media_relay.webrtc_public_host != webrtc_public_host
-                or media_relay.turn_url != turn_url
-                or media_relay.turn_username != turn_username
-            )
-            media_relay.doorbell_host = doorbell_host
-            media_relay.doorbell_user = doorbell_user
+            relay_changed = media_relay.video_channel != video_channel
             media_relay.video_channel = video_channel
-            media_relay.webrtc_public_host = webrtc_public_host
-            media_relay.turn_url = turn_url
-            media_relay.turn_username = turn_username
             if relay_changed and media_relay._proc is not None:
                 media_relay.stop()
                 media_relay.start()
 
-        watcher.doorbell_host = doorbell_host
-        watcher.doorbell_user = doorbell_user
-        watcher.phone_doorbell_user = phone_user
         watcher.video_channel = video_channel
         watcher.poll_interval = poll_interval
         watcher.fire_ha_events = fire_ha_events
         watcher.history_retention_days = history_days
         watcher.snapshot_retention_days = snapshot_days
         storage.prune_call_history(history_days, snapshot_days, watcher.snapshots_dir)
-        storage.add_event("settings", "Updated broker settings from Web UI.")
+        storage.add_event("settings", "Updated runtime broker settings from Web UI.")
         return web.json_response({"ok": True, "settings": _current_ui_settings(), "relay_restarted": relay_changed})
 
     async def api_firebase_credentials(request):

@@ -1,6 +1,6 @@
 name: Hik Doorbell Broker
 slug: doorbell_broker
-version: "0.7.12"
+version: "0.7.13"
 description: Watches the Hikvision DS-KV6124 door station and sends high-priority FCM push alerts to paired Android phones
 url: https://github.com/ZainAjam/HikvisionDoorbell
 arch:

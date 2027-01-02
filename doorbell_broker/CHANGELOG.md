@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.13
+
+- Kept all connection and credential sets (`doorbell_host`, `doorbell_user`, `doorbell_password`, `phone_doorbell_user`, `phone_doorbell_password`, `webrtc_public_host`, `turn_url`, `turn_username`, `turn_password`) together strictly in Home Assistant Add-on Configuration so usernames and passwords are never split across two screens.
+- Scoped the Web UI **Runtime Settings** card to non-credential knobs only: `video_channel`, `poll_interval_seconds`, `fire_ha_events`, `history_retention_days`, and `snapshot_retention_days`.
+
 ## 0.7.12
 
 - Added a live **Broker Settings** card directly in the Ingress Web UI (`GET/PUT /api/settings`, persisted in SQLite `settings` table) for `doorbell_host`, `doorbell_user`, `phone_doorbell_user`, `video_channel`, `poll_interval_seconds`, `fire_ha_events`, `history_retention_days`, `snapshot_retention_days`, `webrtc_public_host`, `turn_url`, and `turn_username` — applied live without restarting the add-on (and automatically restarts `go2rtc` if video/relay fields change).

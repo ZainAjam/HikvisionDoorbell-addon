@@ -191,21 +191,9 @@
     </div>
 
     <div class="card">
-      <h2>Broker Settings</h2>
-      <div class="sub">Saved live in the broker database (no add-on restart needed). Passwords remain securely in Home Assistant Add-on Configuration.</div>
+      <h2>Runtime Settings</h2>
+      <div class="sub">Saved live without restarting the add-on. All doorbell, phone, WebRTC, and TURN connection/credential sets stay together in Home Assistant Add-on Configuration.</div>
       <div class="settings-grid">
-        <div class="field">
-          <label for="cfgHost">Doorbell Host / IP</label>
-          <input id="cfgHost" type="text" placeholder="192.168.110.15" />
-        </div>
-        <div class="field">
-          <label for="cfgUser">Doorbell Username</label>
-          <input id="cfgUser" type="text" placeholder="admin" />
-        </div>
-        <div class="field">
-          <label for="cfgPhoneUser">Phone Doorbell User (optional)</label>
-          <input id="cfgPhoneUser" type="text" placeholder="phone_user" />
-        </div>
         <div class="field">
           <label for="cfgChannel">Video Channel</label>
           <select id="cfgChannel">
@@ -224,18 +212,6 @@
         <div class="field">
           <label for="cfgSnapshotDays">Snapshot Retention (days)</label>
           <input id="cfgSnapshotDays" type="number" min="1" max="365" />
-        </div>
-        <div class="field">
-          <label for="cfgWebrtcHost">WebRTC Public Host (optional)</label>
-          <input id="cfgWebrtcHost" type="text" placeholder="doorbell.example.com" />
-        </div>
-        <div class="field">
-          <label for="cfgTurnUrl">TURN Server URL (optional)</label>
-          <input id="cfgTurnUrl" type="text" placeholder="turn:host:3478" />
-        </div>
-        <div class="field">
-          <label for="cfgTurnUser">TURN Username (optional)</label>
-          <input id="cfgTurnUser" type="text" />
         </div>
       </div>
       <div class="row" style="margin-top: 12px;">
@@ -607,16 +583,10 @@
     async function loadSettings() {
       try {
         const s = await api("api/settings");
-        document.getElementById("cfgHost").value = s.doorbell_host || "";
-        document.getElementById("cfgUser").value = s.doorbell_user || "";
-        document.getElementById("cfgPhoneUser").value = s.phone_doorbell_user || "";
         document.getElementById("cfgChannel").value = s.video_channel || "102";
         document.getElementById("cfgPoll").value = s.poll_interval_seconds ?? 1.0;
         document.getElementById("cfgHistoryDays").value = s.history_retention_days ?? 30;
         document.getElementById("cfgSnapshotDays").value = s.snapshot_retention_days ?? 7;
-        document.getElementById("cfgWebrtcHost").value = s.webrtc_public_host || "";
-        document.getElementById("cfgTurnUrl").value = s.turn_url || "";
-        document.getElementById("cfgTurnUser").value = s.turn_username || "";
         document.getElementById("cfgFireHaEvents").checked = !!s.fire_ha_events;
         settingsLoaded = true;
       } catch (err) {
@@ -632,16 +602,10 @@
       msg.textContent = "Saving settings…";
       try {
         const payload = {
-          doorbell_host: document.getElementById("cfgHost").value.trim(),
-          doorbell_user: document.getElementById("cfgUser").value.trim(),
-          phone_doorbell_user: document.getElementById("cfgPhoneUser").value.trim(),
           video_channel: document.getElementById("cfgChannel").value,
           poll_interval_seconds: parseFloat(document.getElementById("cfgPoll").value || "1"),
           history_retention_days: parseInt(document.getElementById("cfgHistoryDays").value || "30", 10),
           snapshot_retention_days: parseInt(document.getElementById("cfgSnapshotDays").value || "7", 10),
-          webrtc_public_host: document.getElementById("cfgWebrtcHost").value.trim(),
-          turn_url: document.getElementById("cfgTurnUrl").value.trim(),
-          turn_username: document.getElementById("cfgTurnUser").value.trim(),
           fire_ha_events: document.getElementById("cfgFireHaEvents").checked
         };
         const res = await api("api/settings", {

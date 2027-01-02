@@ -69,17 +69,8 @@ async def run(args):
     storage = BrokerStorage(data_dir / "broker.db")
     saved = storage.get_settings()
     if saved:
-        for key in (
-            "doorbell_host",
-            "doorbell_user",
-            "phone_doorbell_user",
-            "video_channel",
-            "webrtc_public_host",
-            "turn_url",
-            "turn_username",
-        ):
-            if key in saved and saved[key] is not None:
-                opts[key] = str(saved[key])
+        if "video_channel" in saved and saved["video_channel"] is not None:
+            opts["video_channel"] = str(saved["video_channel"])
         if "poll_interval_seconds" in saved:
             opts["poll_interval"] = max(0.5, min(5.0, float(saved["poll_interval_seconds"])))
         if "fire_ha_events" in saved:
