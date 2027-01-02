@@ -479,6 +479,7 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             return web.json_response({"error": "employee_no is required."}, status=400)
         try:
             body = await request.json()
+            new_emp_no = str(body.get("new_employee_no", "")).strip()[:32]
             update = {"employeeNo": emp_no}
             if "name" in body and body["name"] is not None:
                 update["name"] = str(body["name"]).strip()[:32]
@@ -519,17 +520,42 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
 
         from .isapi import Doorbell
 
+        target_emp = new_emp_no if (new_emp_no and new_emp_no != emp_no) else emp_no
         try:
             async with watcher._cmd_lock:
                 async with Doorbell(watcher.doorbell_host, watcher.doorbell_user, watcher.doorbell_password) as db:
-                    await db.modify_access_user(update)
+                    if target_emp != emp_no:
+                        raw = await db.list_access_users(max_results=30)
+                        existing_users = json.loads(raw).get("UserInfoSearch", {}).get("UserInfo", []) or []
+                        existing = next((u for u in existing_users if str(u.get("employeeNo", "")) == emp_no), {})
+                        valid_info = update.get("Valid") or existing.get("Valid") or {}
+                        await db.add_access_user(
+                            employee_no=target_emp,
+                            name=update.get("name", existing.get("name", target_emp)),
+                            pin=update.get("localPassword", existing.get("localPassword", "")),
+                            door_right=update.get("doorRight", existing.get("doorRight", "1,2")),
+                            begin_time=valid_info.get("beginTime", "2026-01-01T00:00:00"),
+                            end_time=valid_info.get("endTime", "2036-12-31T23:59:59"),
+                            valid_enabled=bool(valid_info.get("enable", False)),
+                        )
+                        await db.delete_access_user(emp_no)
+                    else:
+                        await db.modify_access_user(update)
         except DoorbellError as exc:
             return web.json_response({"error": str(exc)}, status=502)
 
-        if kind in ("permanent", "temporary", "one_time") and expires_at is not None:
+        old_meta = storage.get_pin_meta_map().get(emp_no, {})
+        if target_emp != emp_no:
+            storage.delete_pin_meta(emp_no)
+            storage.upsert_pin_meta(
+                target_emp,
+                kind=(kind if kind in ("permanent", "temporary", "one_time") else old_meta.get("kind", "permanent")),
+                expires_at=(expires_at if expires_at is not None else old_meta.get("expires_at", 0)),
+            )
+        elif kind in ("permanent", "temporary", "one_time") and expires_at is not None:
             storage.upsert_pin_meta(emp_no, kind=kind, expires_at=expires_at)
-        storage.add_event("pin_updated", f"{device['name']} updated PIN {emp_no}.")
-        return web.json_response({"ok": True})
+        storage.add_event("pin_updated", f"{device['name']} updated PIN {emp_no} -> {target_emp}.")
+        return web.json_response({"ok": True, "employee_no": target_emp})
 
     async def pins_delete(request):
         device = require_device(request)
