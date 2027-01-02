@@ -195,11 +195,15 @@ class Doorbell:
         import json
 
         if right_plan is None:
-            right_plan = [
-                {"doorNo": int(d.strip()), "planTemplateNo": "1"}
-                for d in str(door_right).split(",")
-                if d.strip().isdigit()
-            ]
+            # DS-KV6124 uses empty RightPlan for all-day permanent access (matches R01/R02).
+            if valid_enabled:
+                right_plan = [
+                    {"doorNo": int(d.strip()), "planTemplateNo": "1"}
+                    for d in str(door_right).split(",")
+                    if d.strip().isdigit()
+                ]
+            else:
+                right_plan = []
         payload = {
             "UserInfo": {
                 "employeeNo": str(employee_no),
@@ -214,6 +218,7 @@ class Doorbell:
                 "localPassword": str(pin),
                 "doorRight": str(door_right),
                 "RightPlan": right_plan,
+                "localUIRight": False,
             }
         }
         return await self.request(

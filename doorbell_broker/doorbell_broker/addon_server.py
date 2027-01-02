@@ -524,23 +524,54 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
         try:
             async with watcher._cmd_lock:
                 async with Doorbell(watcher.doorbell_host, watcher.doorbell_user, watcher.doorbell_password) as db:
+                    # DS-KV6124 requires a full UserInfo object for Modify (partial dicts return Invalid Content).
+                    raw = await db.list_access_users(max_results=30)
+                    existing_users = json.loads(raw).get("UserInfoSearch", {}).get("UserInfo", []) or []
+                    existing = next((u for u in existing_users if str(u.get("employeeNo", "")) == emp_no), {})
+                    existing_valid = existing.get("Valid") or {
+                        "enable": False,
+                        "beginTime": "2026-01-01T00:00:00",
+                        "endTime": "2036-12-31T23:59:59",
+                        "timeType": "local",
+                    }
+                    final_valid = update.get("Valid") or existing_valid
+                    final_name = update.get("name", existing.get("name", target_emp))
+                    final_pin = update.get("localPassword", existing.get("localPassword", ""))
+                    final_door_right = update.get("doorRight", existing.get("doorRight", "1,2"))
+                    final_right_plan = existing.get("RightPlan", [])
+                    if "doorRight" in update and update["doorRight"] != existing.get("doorRight"):
+                        if final_valid.get("enable"):
+                            final_right_plan = [
+                                {"doorNo": int(d.strip()), "planTemplateNo": "1"}
+                                for d in str(final_door_right).split(",")
+                                if d.strip().isdigit()
+                            ]
+                        else:
+                            final_right_plan = []
                     if target_emp != emp_no:
-                        raw = await db.list_access_users(max_results=30)
-                        existing_users = json.loads(raw).get("UserInfoSearch", {}).get("UserInfo", []) or []
-                        existing = next((u for u in existing_users if str(u.get("employeeNo", "")) == emp_no), {})
-                        valid_info = update.get("Valid") or existing.get("Valid") or {}
                         await db.add_access_user(
                             employee_no=target_emp,
-                            name=update.get("name", existing.get("name", target_emp)),
-                            pin=update.get("localPassword", existing.get("localPassword", "")),
-                            door_right=update.get("doorRight", existing.get("doorRight", "1,2")),
-                            begin_time=valid_info.get("beginTime", "2026-01-01T00:00:00"),
-                            end_time=valid_info.get("endTime", "2036-12-31T23:59:59"),
-                            valid_enabled=bool(valid_info.get("enable", False)),
+                            name=final_name,
+                            pin=final_pin,
+                            door_right=final_door_right,
+                            begin_time=final_valid.get("beginTime", "2026-01-01T00:00:00"),
+                            end_time=final_valid.get("endTime", "2036-12-31T23:59:59"),
+                            valid_enabled=bool(final_valid.get("enable", False)),
+                            right_plan=final_right_plan,
                         )
                         await db.delete_access_user(emp_no)
                     else:
-                        await db.modify_access_user(update)
+                        full_payload = {
+                            "employeeNo": emp_no,
+                            "name": final_name,
+                            "userType": existing.get("userType", "normal"),
+                            "Valid": final_valid,
+                            "localPassword": final_pin,
+                            "doorRight": final_door_right,
+                            "RightPlan": final_right_plan,
+                            "localUIRight": bool(existing.get("localUIRight", False)),
+                        }
+                        await db.modify_access_user(full_payload)
         except DoorbellError as exc:
             return web.json_response({"error": str(exc)}, status=502)
 
