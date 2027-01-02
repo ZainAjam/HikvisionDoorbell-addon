@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.9
+
+- Paused `watcher` status polling during active test calls (matching real calls) and exposed `active_audio_owner` in `/api/status`.
+- Updated the Ingress UI to display **`Doorbell: Active call (polling paused)`** with the active device name instead of a misleading `unreachable` error while two-way audio is open.
+
 ## 0.7.8
 
 - Added `Cache-Control: no-store, no-cache, must-revalidate` header on the Ingress admin page so UI updates (such as the drag-and-drop notification ordering handles) always appear immediately without a hard refresh.

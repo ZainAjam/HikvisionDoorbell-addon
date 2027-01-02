@@ -83,6 +83,7 @@ def create_ingress_app(
     async def api_status(_request):
         watcher_snap = watcher.snapshot()
         watcher_snap["webrtc_relay_available"] = bool(media_relay and media_relay.available)
+        watcher_snap["active_audio_owner"] = _current_audio_owner()
         return web.json_response(
             {
                 "watcher": watcher_snap,
@@ -301,6 +302,7 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             test_audio_owner["device_id"] = device["id"]
             test_audio_owner["name"] = device["name"]
             test_audio_owner["expires_at"] = time.monotonic() + 180.0
+            watcher._call_hold_until = time.monotonic() + 240.0
             storage.add_event(
                 "test_answer",
                 f"{device['name']} answered test ring (token verified; door untouched).",
@@ -365,6 +367,8 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             test_audio_owner["device_id"] = ""
             test_audio_owner["name"] = ""
             test_audio_owner["expires_at"] = 0.0
+            if not watcher._answered_by_device:
+                watcher._call_hold_until = 0.0
         if is_test:
             storage.add_event("test_ended", f"{device['name']} ended test call.")
             return web.json_response({"ok": True, "test": True})

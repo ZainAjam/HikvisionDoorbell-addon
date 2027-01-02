@@ -210,8 +210,13 @@
         const data = await api("api/status");
         const w = data.watcher;
         const dbEl = document.getElementById("doorbellStatus");
-        dbEl.textContent = `Doorbell: ${w.status}`;
-        dbEl.className = "pill " + (w.status === "idle" || w.status === "ring" || w.status === "onCall" ? "ok" : "warn");
+        if (w.polling_paused) {
+          dbEl.textContent = "Doorbell: Active call (polling paused)";
+          dbEl.className = "pill ok";
+        } else {
+          dbEl.textContent = `Doorbell: ${w.status}`;
+          dbEl.className = "pill " + (w.status === "idle" || w.status === "ring" || w.status === "onCall" ? "ok" : "warn");
+        }
 
         const fcmEl = document.getElementById("fcmStatus");
         fcmEl.textContent = w.fcm_configured ? `Firebase: ${w.fcm_project_id}` : "Firebase: Not configured";
@@ -233,8 +238,14 @@
           w.doorbell_host ? `${w.doorbell_host} · poll ${w.poll_interval_seconds}s` : "";
 
         const errEl = document.getElementById("statusError");
-        if (w.last_error) {
+        if (w.polling_paused) {
+          const who = w.active_audio_owner ? ` on ${w.active_audio_owner}` : "";
+          errEl.textContent = `Status polling is paused during the active call${who} because the doorbell stops answering status checks while two-way audio is open.`;
+          errEl.className = "msg";
+          errEl.style.display = "block";
+        } else if (w.last_error) {
           errEl.textContent = w.last_error;
+          errEl.className = "msg err";
           errEl.style.display = "block";
         } else {
           errEl.style.display = "none";
