@@ -61,6 +61,12 @@ class BrokerStorage:
                     answered_by TEXT NOT NULL DEFAULT '',
                     snapshot_file TEXT NOT NULL DEFAULT ''
                 );
+                CREATE TABLE IF NOT EXISTS access_pins (
+                    employee_no TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL DEFAULT 'permanent',
+                    expires_at INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL
+                );
                 """
             )
 
@@ -384,3 +390,45 @@ class BrokerStorage:
                 except OSError:
                     pass
         return len(removed)
+
+    def upsert_pin_meta(self, employee_no, kind="permanent", expires_at=0):
+        clean_kind = str(kind or "permanent").strip().lower()
+        if clean_kind not in ("permanent", "temporary", "one_time"):
+            clean_kind = "permanent"
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO access_pins (employee_no, kind, expires_at, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(employee_no) DO UPDATE SET
+                    kind = excluded.kind,
+                    expires_at = excluded.expires_at
+                """,
+                (str(employee_no)[:32], clean_kind, int(expires_at or 0), int(time.time())),
+            )
+
+    def get_pin_meta_map(self):
+        rows = self._conn.execute(
+            "SELECT employee_no, kind, expires_at, created_at FROM access_pins"
+        ).fetchall()
+        return {
+            r["employee_no"]: {
+                "kind": r["kind"],
+                "expires_at": int(r["expires_at"] or 0),
+                "created_at": int(r["created_at"] or 0),
+            }
+            for r in rows
+        }
+
+    def delete_pin_meta(self, employee_no):
+        with self._conn:
+            self._conn.execute("DELETE FROM access_pins WHERE employee_no = ?", (str(employee_no)[:32],))
+
+    def expired_pin_ids(self, now_sec=None):
+        now = int(now_sec if now_sec is not None else time.time())
+        rows = self._conn.execute(
+            "SELECT employee_no FROM access_pins "
+            "WHERE kind IN ('temporary', 'one_time') AND expires_at > 0 AND expires_at <= ?",
+            (now,),
+        ).fetchall()
+        return [r["employee_no"] for r in rows]

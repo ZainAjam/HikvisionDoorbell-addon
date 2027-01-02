@@ -3,6 +3,7 @@
 import ipaddress
 import json
 import os
+import time
 from pathlib import Path
 
 from aiohttp import web
@@ -344,6 +345,227 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             return web.json_response({"error": "Audio relay is not available on this broker."}, status=503)
         return await audio_bridge.handle_websocket(request, device)
 
+    def _is_protected_user(user):
+        emp = str(user.get("employeeNo", ""))
+        name = str(user.get("name", ""))
+        if "@" in name or "share" in name.lower():
+            return True
+        if len(emp) >= 12 and not user.get("localPassword"):
+            return True
+        return False
+
+    def _fmt_local_iso(unix_sec):
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(int(unix_sec)))
+
+    def _validate_pin(pin):
+        clean = str(pin or "").strip()
+        if not clean.isdigit() or not (4 <= len(clean) <= 8):
+            raise ValueError("PIN must be 4 to 8 digits.")
+        return clean
+
+    async def pins_list(request):
+        require_device(request)
+        if not watcher.is_configured:
+            return web.json_response({"error": "Doorbell not configured."}, status=503)
+        from .isapi import Doorbell
+
+        async with watcher._cmd_lock:
+            async with Doorbell(watcher.doorbell_host, watcher.doorbell_user, watcher.doorbell_password) as db:
+                # Auto-purge expired broker-managed temporary/one-time PINs.
+                for expired_id in storage.expired_pin_ids():
+                    try:
+                        await db.delete_access_user(expired_id)
+                        storage.delete_pin_meta(expired_id)
+                    except DoorbellError:
+                        pass
+                raw = await db.list_access_users(max_results=30)
+        parsed = json.loads(raw)
+        users = parsed.get("UserInfoSearch", {}).get("UserInfo", []) or []
+        meta_map = storage.get_pin_meta_map()
+        out = []
+        for u in users:
+            emp = str(u.get("employeeNo", ""))
+            if not emp or _is_protected_user(u):
+                continue
+            meta = meta_map.get(emp, {})
+            valid = u.get("Valid", {}) or {}
+            out.append(
+                {
+                    "employee_no": emp,
+                    "name": str(u.get("name", "")),
+                    "pin": str(u.get("localPassword", "")),
+                    "door_right": str(u.get("doorRight", "1,2")),
+                    "kind": meta.get("kind", "permanent"),
+                    "expires_at": meta.get("expires_at", 0),
+                    "valid_enable": bool(valid.get("enable", False)),
+                    "begin_time": str(valid.get("beginTime", "")),
+                    "end_time": str(valid.get("endTime", "")),
+                }
+            )
+        return web.json_response({"pins": out})
+
+    async def pins_create(request):
+        device = require_device(request)
+        if not watcher.is_configured:
+            return web.json_response({"error": "Doorbell not configured."}, status=503)
+        try:
+            body = await request.json()
+            name = str(body.get("name", "")).strip()[:32] or "Guest"
+            pin = _validate_pin(body.get("pin", ""))
+            door_right = str(body.get("door_right", "1,2")).strip()
+            if door_right not in ("1", "2", "1,2"):
+                raise ValueError("door_right must be '1', '2', or '1,2'.")
+            kind = str(body.get("kind", "permanent")).strip().lower()
+            if kind not in ("permanent", "temporary", "one_time"):
+                kind = "permanent"
+            valid_hours = int(body.get("valid_hours", 0) or 0)
+            emp_no = str(body.get("employee_no", "")).strip()[:32]
+            if not emp_no:
+                prefix = "O" if kind == "one_time" else ("T" if kind == "temporary" else "P")
+                emp_no = f"{prefix}{int(time.time()) % 100000:05d}"
+        except (ValueError, TypeError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+        now_sec = int(time.time())
+        if kind in ("temporary", "one_time"):
+            hours = max(1, min(8760, valid_hours if valid_hours > 0 else 24))
+            expires_at = now_sec + hours * 3600
+            valid_enabled = True
+            begin_time = _fmt_local_iso(now_sec - 60)
+            end_time = _fmt_local_iso(expires_at)
+        else:
+            expires_at = 0
+            valid_enabled = False
+            begin_time = "2026-01-01T00:00:00"
+            end_time = "2036-12-31T23:59:59"
+
+        from .isapi import Doorbell
+
+        try:
+            async with watcher._cmd_lock:
+                async with Doorbell(watcher.doorbell_host, watcher.doorbell_user, watcher.doorbell_password) as db:
+                    await db.add_access_user(
+                        employee_no=emp_no,
+                        name=name,
+                        pin=pin,
+                        door_right=door_right,
+                        begin_time=begin_time,
+                        end_time=end_time,
+                        valid_enabled=valid_enabled,
+                    )
+        except DoorbellError as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+
+        storage.upsert_pin_meta(emp_no, kind=kind, expires_at=expires_at)
+        storage.add_event("pin_added", f"{device['name']} created {kind} PIN '{name}' ({emp_no}).")
+        return web.json_response(
+            {
+                "ok": True,
+                "pin": {
+                    "employee_no": emp_no,
+                    "name": name,
+                    "pin": pin,
+                    "door_right": door_right,
+                    "kind": kind,
+                    "expires_at": expires_at,
+                },
+            }
+        )
+
+    async def pins_update(request):
+        device = require_device(request)
+        emp_no = request.match_info["employee_no"].strip()
+        if not emp_no:
+            return web.json_response({"error": "employee_no is required."}, status=400)
+        try:
+            body = await request.json()
+            update = {"employeeNo": emp_no}
+            if "name" in body and body["name"] is not None:
+                update["name"] = str(body["name"]).strip()[:32]
+            if "pin" in body and body["pin"] is not None:
+                update["localPassword"] = _validate_pin(body["pin"])
+            if "door_right" in body and body["door_right"] is not None:
+                dr = str(body["door_right"]).strip()
+                if dr not in ("1", "2", "1,2"):
+                    raise ValueError("door_right must be '1', '2', or '1,2'.")
+                update["doorRight"] = dr
+                update["RightPlan"] = [
+                    {"doorNo": int(d.strip()), "planTemplateNo": "1"}
+                    for d in dr.split(",")
+                    if d.strip().isdigit()
+                ]
+            kind = str(body.get("kind", "")).strip().lower()
+            valid_hours = int(body.get("valid_hours", 0) or 0)
+            expires_at = None
+            if kind in ("temporary", "one_time") and valid_hours > 0:
+                now_sec = int(time.time())
+                expires_at = now_sec + max(1, min(8760, valid_hours)) * 3600
+                update["Valid"] = {
+                    "enable": True,
+                    "beginTime": _fmt_local_iso(now_sec - 60),
+                    "endTime": _fmt_local_iso(expires_at),
+                    "timeType": "local",
+                }
+            elif kind == "permanent":
+                expires_at = 0
+                update["Valid"] = {
+                    "enable": False,
+                    "beginTime": "2026-01-01T00:00:00",
+                    "endTime": "2036-12-31T23:59:59",
+                    "timeType": "local",
+                }
+        except (ValueError, TypeError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+        from .isapi import Doorbell
+
+        try:
+            async with watcher._cmd_lock:
+                async with Doorbell(watcher.doorbell_host, watcher.doorbell_user, watcher.doorbell_password) as db:
+                    await db.modify_access_user(update)
+        except DoorbellError as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+
+        if kind in ("permanent", "temporary", "one_time") and expires_at is not None:
+            storage.upsert_pin_meta(emp_no, kind=kind, expires_at=expires_at)
+        storage.add_event("pin_updated", f"{device['name']} updated PIN {emp_no}.")
+        return web.json_response({"ok": True})
+
+    async def pins_delete(request):
+        device = require_device(request)
+        emp_no = request.match_info["employee_no"].strip()
+        if not emp_no:
+            return web.json_response({"error": "employee_no is required."}, status=400)
+        if len(emp_no) >= 12 and ("@" in emp_no or emp_no.startswith("GD")):
+            return web.json_response({"error": "Protected account cannot be deleted."}, status=403)
+        from .isapi import Doorbell
+
+        try:
+            async with watcher._cmd_lock:
+                async with Doorbell(watcher.doorbell_host, watcher.doorbell_user, watcher.doorbell_password) as db:
+                    await db.delete_access_user(emp_no)
+        except DoorbellError as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+        storage.delete_pin_meta(emp_no)
+        storage.add_event("pin_deleted", f"{device['name']} deleted PIN {emp_no}.")
+        return web.json_response({"ok": True})
+
+    async def pins_cleanup(request):
+        require_device(request)
+        from .isapi import Doorbell
+
+        removed = 0
+        async with watcher._cmd_lock:
+            async with Doorbell(watcher.doorbell_host, watcher.doorbell_user, watcher.doorbell_password) as db:
+                for expired_id in storage.expired_pin_ids():
+                    try:
+                        await db.delete_access_user(expired_id)
+                        storage.delete_pin_meta(expired_id)
+                        removed += 1
+                    except DoorbellError:
+                        pass
+        return web.json_response({"ok": True, "removed": removed})
+
     async def call_history(request):
         require_device(request)
         try:
@@ -406,6 +628,11 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             web.get("/api/call-history", call_history),
             web.get("/api/call-history/{call_id}/snapshot", call_history_snapshot),
             web.delete("/api/call-history", clear_call_history),
+            web.get("/api/pins", pins_list),
+            web.post("/api/pins", pins_create),
+            web.put("/api/pins/{employee_no}", pins_update),
+            web.delete("/api/pins/{employee_no}", pins_delete),
+            web.post("/api/pins/cleanup", pins_cleanup),
             web.delete("/api/device", unpair),
         ]
     )

@@ -164,6 +164,90 @@ class Doorbell:
             raise DoorbellError(f"Snapshot HTTP {status}")
         return data
 
+    async def access_code_capabilities(self):
+        """Read-only probe for DS-KV6124 AccessControl UserInfo/PIN capabilities."""
+        return await self.request("GET", "/ISAPI/AccessControl/UserInfo/capabilities?format=json")
+
+    async def list_access_users(self, max_results=30):
+        """Read-only query of AccessControl users (PINs may be omitted/masked by firmware)."""
+        body = (
+            '{"UserInfoSearchCond":{"searchID":"1","searchResultPosition":0,'
+            f'"maxResults":{max(1, min(100, int(max_results)))}}}}}'
+        )
+        return await self.request(
+            "POST",
+            "/ISAPI/AccessControl/UserInfo/Search?format=json",
+            body=body,
+            content_type="application/json",
+        )
+
+    async def add_access_user(
+        self,
+        employee_no,
+        name,
+        pin,
+        door_right="1,2",
+        begin_time="2026-01-01T00:00:00",
+        end_time="2036-12-31T23:59:59",
+        valid_enabled=True,
+        right_plan=None,
+    ):
+        import json
+
+        if right_plan is None:
+            right_plan = [
+                {"doorNo": int(d.strip()), "planTemplateNo": "1"}
+                for d in str(door_right).split(",")
+                if d.strip().isdigit()
+            ]
+        payload = {
+            "UserInfo": {
+                "employeeNo": str(employee_no),
+                "name": str(name),
+                "userType": "normal",
+                "Valid": {
+                    "enable": bool(valid_enabled),
+                    "beginTime": str(begin_time),
+                    "endTime": str(end_time),
+                    "timeType": "local",
+                },
+                "localPassword": str(pin),
+                "doorRight": str(door_right),
+                "RightPlan": right_plan,
+            }
+        }
+        return await self.request(
+            "POST",
+            "/ISAPI/AccessControl/UserInfo/Record?format=json",
+            body=json.dumps(payload),
+            content_type="application/json",
+        )
+
+    async def modify_access_user(self, user_info_dict):
+        import json
+
+        return await self.request(
+            "PUT",
+            "/ISAPI/AccessControl/UserInfo/Modify?format=json",
+            body=json.dumps({"UserInfo": user_info_dict}),
+            content_type="application/json",
+        )
+
+    async def delete_access_user(self, employee_no):
+        import json
+
+        payload = {
+            "UserInfoDelCond": {
+                "EmployeeNoList": [{"employeeNo": str(employee_no)}]
+            }
+        }
+        return await self.request(
+            "PUT",
+            "/ISAPI/AccessControl/UserInfo/Delete?format=json",
+            body=json.dumps(payload),
+            content_type="application/json",
+        )
+
     async def call_signal(self, command):
         await self.request("PUT", "/ISAPI/VideoIntercom/callSignal?format=json",
                            '{"CallSignal":{"cmdType":"%s"}}' % command, "application/json")
