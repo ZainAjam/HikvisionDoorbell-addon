@@ -538,16 +538,8 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
                     final_name = update.get("name", existing.get("name", target_emp))
                     final_pin = update.get("localPassword", existing.get("localPassword", ""))
                     final_door_right = update.get("doorRight", existing.get("doorRight", "1,2"))
-                    final_right_plan = existing.get("RightPlan", [])
-                    if "doorRight" in update and update["doorRight"] != existing.get("doorRight"):
-                        if final_valid.get("enable"):
-                            final_right_plan = [
-                                {"doorNo": int(d.strip()), "planTemplateNo": "1"}
-                                for d in str(final_door_right).split(",")
-                                if d.strip().isdigit()
-                            ]
-                        else:
-                            final_right_plan = []
+                    # Verified on DS-KV6124: non-empty RightPlan returns Invalid Content / badJsonContent.
+                    final_right_plan = []
                     if target_emp != emp_no:
                         await db.add_access_user(
                             employee_no=target_emp,

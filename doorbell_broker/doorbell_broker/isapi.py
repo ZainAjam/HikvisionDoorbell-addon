@@ -195,15 +195,8 @@ class Doorbell:
         import json
 
         if right_plan is None:
-            # DS-KV6124 uses empty RightPlan for all-day permanent access (matches R01/R02).
-            if valid_enabled:
-                right_plan = [
-                    {"doorNo": int(d.strip()), "planTemplateNo": "1"}
-                    for d in str(door_right).split(",")
-                    if d.strip().isdigit()
-                ]
-            else:
-                right_plan = []
+            # Verified on DS-KV6124: non-empty RightPlan returns Invalid Content / badJsonContent.
+            right_plan = []
         payload = {
             "UserInfo": {
                 "employeeNo": str(employee_no),
