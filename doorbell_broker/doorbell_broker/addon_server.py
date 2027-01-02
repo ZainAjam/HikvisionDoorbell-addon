@@ -248,6 +248,15 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             except ValueError:
                 body = {}
         call_id = str(body.get("call_id", "")).strip()
+        is_test = bool(body.get("test", False))
+        if is_test:
+            storage.add_event(
+                "test_answer",
+                f"{device['name']} answered test ring (token verified; door untouched).",
+            )
+            return web.json_response(
+                {"ok": True, "already_answered": False, "call_id": call_id, "test": True}
+            )
         try:
             result = await watcher.answer_call(device, call_id=call_id)
         except DoorbellError as exc:

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.4
+
+- Updated `POST /api/call/answer` to accept `"test": true` so broker-pushed test rings verify the device's Bearer token (catching invalid/revoked tokens immediately), log a `test_answer` event, and return success without sending `callSignal` commands to the physical doorbell.
+
 ## 0.7.3
 
 - Fixed DS-KV6124 `Invalid Content / badJsonContent` error when creating or editing keypad PINs (including One-time and Temporary PINs on single doors) by always sending `"RightPlan": []` as required by the doorbell firmware.
