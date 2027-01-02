@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.10
+
+- Fixed `Status error: HTTP 500` on the Ingress admin page by moving `_current_audio_owner` to module scope and sharing active test-audio owner state on `watcher` between both apps.
+
 ## 0.7.9
 
 - Paused `watcher` status polling during active test calls (matching real calls) and exposed `active_audio_owner` in `/api/status`.

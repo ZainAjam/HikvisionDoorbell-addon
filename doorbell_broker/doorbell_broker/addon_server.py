@@ -47,6 +47,22 @@ def _extract_bearer(request):
     return auth[7:].strip()
 
 
+def _current_audio_owner(storage, watcher, exclude_device_id=""):
+    now = time.monotonic()
+    if watcher._answered_by_device and watcher._answered_by_device != exclude_device_id:
+        dev = storage.get_device_for_push(watcher._answered_by_device)
+        return dev["name"] if dev else "another device"
+    owner = getattr(watcher, "_test_audio_owner", None)
+    if (
+        owner
+        and owner.get("device_id")
+        and owner.get("expires_at", 0.0) > now
+        and owner.get("device_id") != exclude_device_id
+    ):
+        return owner.get("name") or "another device"
+    return ""
+
+
 def _save_private_json(path, data):
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -83,7 +99,7 @@ def create_ingress_app(
     async def api_status(_request):
         watcher_snap = watcher.snapshot()
         watcher_snap["webrtc_relay_available"] = bool(media_relay and media_relay.available)
-        watcher_snap["active_audio_owner"] = _current_audio_owner()
+        watcher_snap["active_audio_owner"] = _current_audio_owner(storage, watcher)
         return web.json_response(
             {
                 "watcher": watcher_snap,
@@ -257,20 +273,8 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
         result = await watcher.notify_call_handled(device["id"], call_id, outcome)
         return web.json_response({"ok": True, **result})
 
-    test_audio_owner = {"device_id": "", "name": "", "expires_at": 0.0}
-
-    def _current_audio_owner(exclude_device_id=""):
-        now = time.monotonic()
-        if watcher._answered_by_device and watcher._answered_by_device != exclude_device_id:
-            dev = storage.get_device_for_push(watcher._answered_by_device)
-            return dev["name"] if dev else "another device"
-        if (
-            test_audio_owner["device_id"]
-            and test_audio_owner["expires_at"] > now
-            and test_audio_owner["device_id"] != exclude_device_id
-        ):
-            return test_audio_owner["name"] or "another device"
-        return ""
+    if not hasattr(watcher, "_test_audio_owner"):
+        watcher._test_audio_owner = {"device_id": "", "name": "", "expires_at": 0.0}
 
     async def call_answer(request):
         device = require_device(request)
@@ -283,7 +287,7 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
         call_id = str(body.get("call_id", "")).strip()
         is_test = bool(body.get("test", False))
         if is_test:
-            owner = _current_audio_owner(exclude_device_id=device["id"])
+            owner = _current_audio_owner(storage, watcher, exclude_device_id=device["id"])
             if owner:
                 storage.add_event(
                     "test_answer_busy",
@@ -299,9 +303,11 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
                         "audio_owner": owner,
                     }
                 )
-            test_audio_owner["device_id"] = device["id"]
-            test_audio_owner["name"] = device["name"]
-            test_audio_owner["expires_at"] = time.monotonic() + 180.0
+            watcher._test_audio_owner = {
+                "device_id": device["id"],
+                "name": device["name"],
+                "expires_at": time.monotonic() + 180.0,
+            }
             watcher._call_hold_until = time.monotonic() + 240.0
             storage.add_event(
                 "test_answer",
@@ -363,10 +369,9 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
                 body = {}
         call_id = str(body.get("call_id", "")).strip()
         is_test = bool(body.get("test", False))
-        if test_audio_owner["device_id"] == device["id"]:
-            test_audio_owner["device_id"] = ""
-            test_audio_owner["name"] = ""
-            test_audio_owner["expires_at"] = 0.0
+        owner = getattr(watcher, "_test_audio_owner", None)
+        if owner and owner.get("device_id") == device["id"]:
+            watcher._test_audio_owner = {"device_id": "", "name": "", "expires_at": 0.0}
             if not watcher._answered_by_device:
                 watcher._call_hold_until = 0.0
         if is_test:
