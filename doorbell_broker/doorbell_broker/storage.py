@@ -40,6 +40,7 @@ class BrokerStorage:
                     api_token_hash TEXT NOT NULL UNIQUE,
                     fcm_token TEXT NOT NULL,
                     alerts_enabled INTEGER NOT NULL DEFAULT 1,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
                     created_at INTEGER NOT NULL,
                     last_seen INTEGER NOT NULL
                 );
@@ -69,6 +70,25 @@ class BrokerStorage:
                 );
                 """
             )
+            self._ensure_devices_sort_order()
+
+    def _ensure_devices_sort_order(self):
+        cols = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(devices)").fetchall()
+        }
+        if "sort_order" not in cols:
+            self._conn.execute(
+                "ALTER TABLE devices ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
+            )
+            rows = self._conn.execute(
+                "SELECT id FROM devices ORDER BY created_at ASC"
+            ).fetchall()
+            for idx, row in enumerate(rows):
+                self._conn.execute(
+                    "UPDATE devices SET sort_order = ? WHERE id = ?",
+                    (idx, row["id"]),
+                )
 
     def close(self):
         self._conn.close()
@@ -113,13 +133,16 @@ class BrokerStorage:
         clean_name = (name or "Android Phone").strip()[:80] or "Android Phone"
         clean_fcm = (fcm_token or "").strip()
         with self._conn:
+            next_order = self._conn.execute(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM devices"
+            ).fetchone()[0]
             self._conn.execute(
                 """
                 INSERT INTO devices
-                    (id, name, api_token_hash, fcm_token, alerts_enabled, created_at, last_seen)
-                VALUES (?, ?, ?, ?, 1, ?, ?)
+                    (id, name, api_token_hash, fcm_token, alerts_enabled, sort_order, created_at, last_seen)
+                VALUES (?, ?, ?, ?, 1, ?, ?, ?)
                 """,
-                (device_id, clean_name, _hash_token(raw_token), clean_fcm, now, now),
+                (device_id, clean_name, _hash_token(raw_token), clean_fcm, next_order, now, now),
             )
         return device_id, raw_token
 
@@ -175,10 +198,34 @@ class BrokerStorage:
             cur = self._conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))
             return cur.rowcount > 0
 
+    def reorder_devices(self, device_ids):
+        existing_rows = self._conn.execute(
+            "SELECT id FROM devices ORDER BY sort_order ASC, created_at ASC"
+        ).fetchall()
+        existing_ids = [r["id"] for r in existing_rows]
+        existing_set = set(existing_ids)
+        ordered = []
+        seen = set()
+        for raw_id in device_ids or []:
+            did = str(raw_id).strip()
+            if did in existing_set and did not in seen:
+                ordered.append(did)
+                seen.add(did)
+        for did in existing_ids:
+            if did not in seen:
+                ordered.append(did)
+        with self._conn:
+            for idx, did in enumerate(ordered):
+                self._conn.execute(
+                    "UPDATE devices SET sort_order = ? WHERE id = ?",
+                    (idx, did),
+                )
+        return ordered
+
     def list_devices(self):
         rows = self._conn.execute(
-            "SELECT id, name, alerts_enabled, fcm_token, created_at, last_seen "
-            "FROM devices ORDER BY created_at ASC"
+            "SELECT id, name, alerts_enabled, fcm_token, sort_order, created_at, last_seen "
+            "FROM devices ORDER BY sort_order ASC, created_at ASC"
         ).fetchall()
         return [
             {
@@ -187,6 +234,7 @@ class BrokerStorage:
                 "alerts_enabled": bool(row["alerts_enabled"]),
                 "has_fcm_token": bool(row["fcm_token"]),
                 "fcm_token_suffix": _token_suffix(row["fcm_token"]),
+                "sort_order": row["sort_order"],
                 "created_at": row["created_at"],
                 "last_seen": row["last_seen"],
             }
@@ -216,6 +264,7 @@ class BrokerStorage:
         if exclude_device_id:
             query += " AND id != ?"
             params.append(exclude_device_id)
+        query += " ORDER BY sort_order ASC, created_at ASC"
         rows = self._conn.execute(query, params).fetchall()
         return [{"id": r["id"], "name": r["name"], "fcm_token": r["fcm_token"]} for r in rows]
 
@@ -225,6 +274,7 @@ class BrokerStorage:
         if exclude_device_id:
             query += " AND id != ?"
             params.append(exclude_device_id)
+        query += " ORDER BY sort_order ASC, created_at ASC"
         rows = self._conn.execute(query, params).fetchall()
         return [{"id": r["id"], "name": r["name"], "fcm_token": r["fcm_token"]} for r in rows]
 

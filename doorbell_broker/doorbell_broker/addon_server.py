@@ -110,6 +110,18 @@ def create_ingress_app(
         storage.add_event("unpair", f"Removed device {device_id[:6]} from admin page.")
         return web.json_response({"ok": True})
 
+    async def api_reorder_devices(request):
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"error": "Invalid JSON body."}, status=400)
+        device_ids = body.get("device_ids")
+        if not isinstance(device_ids, list):
+            return web.json_response({"error": "device_ids array is required."}, status=400)
+        storage.reorder_devices(device_ids)
+        storage.add_event("reorder", "Updated device notification order.")
+        return web.json_response({"ok": True, "devices": storage.list_devices()})
+
     async def api_firebase_credentials(request):
         try:
             data = await request.json()
@@ -131,6 +143,7 @@ def create_ingress_app(
             web.get("/api/status", api_status),
             web.post("/api/pair-code", api_pair_code),
             web.post("/api/test-push", api_test_push),
+            web.put("/api/devices/order", api_reorder_devices),
             web.delete("/api/devices/{device_id}", api_delete_device),
             web.post("/api/firebase-credentials", api_firebase_credentials),
         ]

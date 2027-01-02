@@ -428,9 +428,11 @@ class DoorbellWatcher:
             self.storage.add_event("push_error", msg)
             return {"sent": 0, "failed": len(devices), "errors": [msg]}
 
-        results = await asyncio.gather(
-            *(self.fcm_client.send_data(d["fcm_token"], data, ttl_seconds=ttl_seconds) for d in devices)
-        )
+        # Send strictly in the user-configured device priority order so the top device
+        # receives the push notification first on ring and "Send test push to all".
+        results = []
+        for device in devices:
+            results.append(await self.fcm_client.send_data(device["fcm_token"], data, ttl_seconds=ttl_seconds))
         sent = 0
         failed = 0
         errors = []

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.6
+
+- Added drag-and-drop notification ordering (plus `↑`/`↓` buttons for touch devices) in the **Paired Devices** table (`PUT /api/devices/order`).
+- Stored device order in SQLite (`devices.sort_order` with automatic migration for existing installs) and switched FCM push broadcasts to send sequentially in that exact order for both real doorbell rings and **"Send test push to all"**.
+
 ## 0.7.5
 
 - Simulated physical doorbell press on **"Send test push to all"**: answering a test ring on one phone now broadcasts `stop` (`reason: "answered_elsewhere"`) to all other phones immediately so they stop ringing, without touching the physical doorbell or adding to Call History.

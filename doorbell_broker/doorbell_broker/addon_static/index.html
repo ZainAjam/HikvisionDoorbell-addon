@@ -77,6 +77,19 @@
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #eef2f7; }
     th { color: var(--muted); font-weight: 600; }
+    tr.device-row { transition: background 0.12s ease; }
+    tr.device-row.dragging { opacity: 0.45; background: #eff6ff; }
+    tr.device-row.drag-over { box-shadow: inset 0 2px 0 var(--primary); background: #f8fafc; }
+    .drag-handle {
+      cursor: grab;
+      user-select: none;
+      color: var(--muted);
+      font-size: 16px;
+      line-height: 1;
+      padding-right: 4px;
+    }
+    .drag-handle:active { cursor: grabbing; }
+    .order-btn { padding: 3px 7px; font-size: 12px; border-radius: 6px; }
     textarea {
       width: 100%;
       min-height: 110px;
@@ -135,9 +148,11 @@
 
     <div class="card">
       <h2>Paired Devices</h2>
+      <div class="sub" style="margin-bottom: 8px;">Drag rows (or use ↑/↓) to set the order in which devices receive ring and test-all notifications.</div>
       <table>
         <thead>
           <tr>
+            <th style="width: 72px;">Order</th>
             <th>Device</th>
             <th>Alerts</th>
             <th>Push Token</th>
@@ -146,9 +161,10 @@
           </tr>
         </thead>
         <tbody id="devicesBody">
-          <tr><td colspan="5" class="sub">No devices paired yet.</td></tr>
+          <tr><td colspan="6" class="sub">No devices paired yet.</td></tr>
         </tbody>
       </table>
+      <div id="orderMsg" class="msg"></div>
     </div>
 
     <div class="card">
@@ -225,22 +241,8 @@
         }
 
         const body = document.getElementById("devicesBody");
-        if (!data.devices.length) {
-          body.innerHTML = '<tr><td colspan="5" class="sub">No devices paired yet.</td></tr>';
-        } else {
-          body.innerHTML = data.devices.map(d => `
-            <tr>
-              <td><strong>${esc(d.name)}</strong></td>
-              <td><span class="pill ${d.alerts_enabled ? "ok" : ""}">${d.alerts_enabled ? "Active" : "Paused"}</span></td>
-              <td>${d.has_fcm_token ? "…" + esc(d.fcm_token_suffix) : "missing"}</td>
-              <td>${esc(fmtTime(d.last_seen))}</td>
-              <td>
-                <button onclick="sendTestPush('${esc(d.id)}')">Test</button>
-                <button class="danger" onclick="removeDevice('${esc(d.id)}')">Remove</button>
-              </td>
-            </tr>
-          `).join("");
-        }
+        window._devices = data.devices || [];
+        renderDevices(window._devices);
 
         const evBox = document.getElementById("eventsBox");
         if (!data.events.length) {
@@ -253,6 +255,110 @@
       } catch (err) {
         document.getElementById("statusError").textContent = `Status error: ${err.message}`;
         document.getElementById("statusError").style.display = "block";
+      }
+    }
+
+    let draggedDeviceId = null;
+
+    function renderDevices(devices) {
+      const body = document.getElementById("devicesBody");
+      if (!devices.length) {
+        body.innerHTML = '<tr><td colspan="6" class="sub">No devices paired yet.</td></tr>';
+        return;
+      }
+      body.innerHTML = devices.map((d, idx) => `
+        <tr class="device-row" draggable="true" data-device-id="${esc(d.id)}"
+            ondragstart="onDragStart(event, '${esc(d.id)}')"
+            ondragover="onDragOver(event)"
+            ondragleave="onDragLeave(event)"
+            ondrop="onDrop(event, '${esc(d.id)}')"
+            ondragend="onDragEnd(event)">
+          <td>
+            <span class="drag-handle" title="Drag to reorder">⠿</span>
+            <span class="sub" style="margin-right:4px;">${idx + 1}</span>
+            <button class="order-btn" title="Move up" onclick="moveDevice(${idx}, -1)" ${idx === 0 ? "disabled" : ""}>↑</button>
+            <button class="order-btn" title="Move down" onclick="moveDevice(${idx}, 1)" ${idx === devices.length - 1 ? "disabled" : ""}>↓</button>
+          </td>
+          <td><strong>${esc(d.name)}</strong></td>
+          <td><span class="pill ${d.alerts_enabled ? "ok" : ""}">${d.alerts_enabled ? "Active" : "Paused"}</span></td>
+          <td>${d.has_fcm_token ? "…" + esc(d.fcm_token_suffix) : "missing"}</td>
+          <td>${esc(fmtTime(d.last_seen))}</td>
+          <td>
+            <button onclick="sendTestPush('${esc(d.id)}')">Test</button>
+            <button class="danger" onclick="removeDevice('${esc(d.id)}')">Remove</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    function onDragStart(event, id) {
+      draggedDeviceId = id;
+      event.currentTarget.classList.add("dragging");
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", id);
+    }
+
+    function onDragOver(event) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      event.currentTarget.classList.add("drag-over");
+    }
+
+    function onDragLeave(event) {
+      event.currentTarget.classList.remove("drag-over");
+    }
+
+    function onDragEnd(event) {
+      draggedDeviceId = null;
+      document.querySelectorAll("tr.device-row").forEach(tr => {
+        tr.classList.remove("dragging", "drag-over");
+      });
+    }
+
+    async function onDrop(event, targetId) {
+      event.preventDefault();
+      event.currentTarget.classList.remove("drag-over");
+      const sourceId = draggedDeviceId || event.dataTransfer.getData("text/plain");
+      if (!sourceId || sourceId === targetId) return;
+      const list = (window._devices || []).slice();
+      const fromIdx = list.findIndex(d => d.id === sourceId);
+      const toIdx = list.findIndex(d => d.id === targetId);
+      if (fromIdx < 0 || toIdx < 0) return;
+      const [moved] = list.splice(fromIdx, 1);
+      list.splice(toIdx, 0, moved);
+      await saveDeviceOrder(list);
+    }
+
+    async function moveDevice(index, delta) {
+      const list = (window._devices || []).slice();
+      const target = index + delta;
+      if (target < 0 || target >= list.length) return;
+      const [moved] = list.splice(index, 1);
+      list.splice(target, 0, moved);
+      await saveDeviceOrder(list);
+    }
+
+    async function saveDeviceOrder(list) {
+      const msg = document.getElementById("orderMsg");
+      window._devices = list;
+      renderDevices(list);
+      msg.className = "msg";
+      msg.textContent = "Saving notification order…";
+      try {
+        const res = await api("api/devices/order", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ device_ids: list.map(d => d.id) })
+        });
+        window._devices = res.devices || list;
+        renderDevices(window._devices);
+        msg.className = "msg ok";
+        msg.textContent = "Notification order saved.";
+        setTimeout(() => { if (msg.textContent === "Notification order saved.") msg.textContent = ""; }, 2500);
+      } catch (err) {
+        msg.className = "msg err";
+        msg.textContent = `Could not save order: ${err.message}`;
+        refresh();
       }
     }
 
