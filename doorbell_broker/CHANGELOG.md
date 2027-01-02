@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.5
+
+- Simulated physical doorbell press on **"Send test push to all"**: answering a test ring on one phone now broadcasts `stop` (`reason: "answered_elsewhere"`) to all other phones immediately so they stop ringing, without touching the physical doorbell or adding to Call History.
+- Tracked active test audio ownership (`POST /api/call/answer` and `POST /api/call/end` with `"test": true`) so a 2nd phone immediately receives `audio_busy: true` and `audio_owner` instead of timing out.
+
 ## 0.7.4
 
 - Updated `POST /api/call/answer` to accept `"test": true` so broker-pushed test rings verify the device's Bearer token (catching invalid/revoked tokens immediately), log a `test_answer` event, and return success without sending `callSignal` commands to the physical doorbell.

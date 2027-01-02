@@ -239,6 +239,21 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
         result = await watcher.notify_call_handled(device["id"], call_id, outcome)
         return web.json_response({"ok": True, **result})
 
+    test_audio_owner = {"device_id": "", "name": "", "expires_at": 0.0}
+
+    def _current_audio_owner(exclude_device_id=""):
+        now = time.monotonic()
+        if watcher._answered_by_device and watcher._answered_by_device != exclude_device_id:
+            dev = storage.get_device_for_push(watcher._answered_by_device)
+            return dev["name"] if dev else "another device"
+        if (
+            test_audio_owner["device_id"]
+            and test_audio_owner["expires_at"] > now
+            and test_audio_owner["device_id"] != exclude_device_id
+        ):
+            return test_audio_owner["name"] or "another device"
+        return ""
+
     async def call_answer(request):
         device = require_device(request)
         body = {}
@@ -250,12 +265,48 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
         call_id = str(body.get("call_id", "")).strip()
         is_test = bool(body.get("test", False))
         if is_test:
+            owner = _current_audio_owner(exclude_device_id=device["id"])
+            if owner:
+                storage.add_event(
+                    "test_answer_busy",
+                    f"{device['name']} answered test ring (sound already in use by {owner}).",
+                )
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "already_answered": False,
+                        "call_id": call_id,
+                        "test": True,
+                        "audio_busy": True,
+                        "audio_owner": owner,
+                    }
+                )
+            test_audio_owner["device_id"] = device["id"]
+            test_audio_owner["name"] = device["name"]
+            test_audio_owner["expires_at"] = time.monotonic() + 180.0
             storage.add_event(
                 "test_answer",
                 f"{device['name']} answered test ring (token verified; door untouched).",
             )
+            others = storage.all_push_devices(exclude_device_id=device["id"])
+            if others:
+                stop_payload = {
+                    "action": "stop",
+                    "call_id": call_id,
+                    "reason": "answered_elsewhere",
+                    "answered_by": device["name"],
+                    "sent_at": str(int(time.time() * 1000)),
+                }
+                asyncio.create_task(watcher._broadcast(others, stop_payload, ttl_seconds=30))
             return web.json_response(
-                {"ok": True, "already_answered": False, "call_id": call_id, "test": True}
+                {
+                    "ok": True,
+                    "already_answered": False,
+                    "call_id": call_id,
+                    "test": True,
+                    "audio_busy": False,
+                    "audio_owner": "",
+                }
             )
         try:
             result = await watcher.answer_call(device, call_id=call_id)
@@ -292,6 +343,14 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             except ValueError:
                 body = {}
         call_id = str(body.get("call_id", "")).strip()
+        is_test = bool(body.get("test", False))
+        if test_audio_owner["device_id"] == device["id"]:
+            test_audio_owner["device_id"] = ""
+            test_audio_owner["name"] = ""
+            test_audio_owner["expires_at"] = 0.0
+        if is_test:
+            storage.add_event("test_ended", f"{device['name']} ended test call.")
+            return web.json_response({"ok": True, "test": True})
         result = await watcher.end_call(device, call_id=call_id)
         return web.json_response(result)
 
