@@ -75,7 +75,10 @@ def create_ingress_app(
         return await handler(request)
 
     async def index(_request):
-        return web.FileResponse(STATIC_DIR / "index.html")
+        return web.FileResponse(
+            STATIC_DIR / "index.html",
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
 
     async def api_status(_request):
         watcher_snap = watcher.snapshot()

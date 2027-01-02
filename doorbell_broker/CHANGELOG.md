@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.8
+
+- Added `Cache-Control: no-store, no-cache, must-revalidate` header on the Ingress admin page so UI updates (such as the drag-and-drop notification ordering handles) always appear immediately without a hard refresh.
+
 ## 0.7.7
 
 - Fixed HTTP 500 (`NameError: name 'asyncio' is not defined`) when answering a test ring with 2+ paired devices.
