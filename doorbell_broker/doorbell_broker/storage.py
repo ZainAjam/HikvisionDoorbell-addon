@@ -420,6 +420,20 @@ class BrokerStorage:
         ).fetchone()
         return row["snapshot_file"] if row and row["snapshot_file"] else ""
 
+    def delete_call_history(self, call_id):
+        clean_id = str(call_id or "").strip()
+        if not clean_id:
+            return None
+        row = self._conn.execute(
+            "SELECT snapshot_file FROM call_history WHERE call_id = ?",
+            (clean_id,),
+        ).fetchone()
+        if not row:
+            return None
+        with self._conn:
+            self._conn.execute("DELETE FROM call_history WHERE call_id = ?", (clean_id,))
+        return row["snapshot_file"] or ""
+
     def clear_call_history(self):
         rows = self._conn.execute(
             "SELECT snapshot_file FROM call_history WHERE snapshot_file != ''"

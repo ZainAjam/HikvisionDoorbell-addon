@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.14
+
+- Added `DELETE /api/call-history/{call_id}` to delete individual shared call history entries and their saved snapshot files.
+
 ## 0.7.13
 
 - Kept all connection and credential sets (`doorbell_host`, `doorbell_user`, `doorbell_password`, `phone_doorbell_user`, `phone_doorbell_password`, `webrtc_public_host`, `turn_url`, `turn_username`, `turn_password`) together strictly in Home Assistant Add-on Configuration so usernames and passwords are never split across two screens.

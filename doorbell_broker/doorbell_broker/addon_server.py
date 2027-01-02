@@ -790,6 +790,22 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             return web.json_response({"error": "Snapshot file missing."}, status=404)
         return web.FileResponse(target, headers={"Content-Type": "image/jpeg"})
 
+    async def delete_call_history_item(request):
+        device = require_device(request)
+        call_id = request.match_info["call_id"].strip()
+        snap = storage.delete_call_history(call_id)
+        if snap is None:
+            return web.json_response({"error": "Call history entry not found."}, status=404)
+        if snap and watcher.snapshots_dir is not None:
+            target = watcher.snapshots_dir / Path(snap).name
+            try:
+                if target.is_file():
+                    target.unlink()
+            except OSError:
+                pass
+        storage.add_event("history_deleted", f"{device['name']} deleted call {call_id}.")
+        return web.json_response({"ok": True, "call_id": call_id})
+
     async def clear_call_history(request):
         device = require_device(request)
         files = storage.clear_call_history()
@@ -832,6 +848,7 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             web.get("/api/call/audio", call_audio_ws),
             web.get("/api/call-history", call_history),
             web.get("/api/call-history/{call_id}/snapshot", call_history_snapshot),
+            web.delete("/api/call-history/{call_id}", delete_call_history_item),
             web.delete("/api/call-history", clear_call_history),
             web.get("/api/pins", pins_list),
             web.post("/api/pins", pins_create),
