@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.12
+
+- Added a live **Broker Settings** card directly in the Ingress Web UI (`GET/PUT /api/settings`, persisted in SQLite `settings` table) for `doorbell_host`, `doorbell_user`, `phone_doorbell_user`, `video_channel`, `poll_interval_seconds`, `fire_ha_events`, `history_retention_days`, `snapshot_retention_days`, `webrtc_public_host`, `turn_url`, and `turn_username` — applied live without restarting the add-on (and automatically restarts `go2rtc` if video/relay fields change).
+- Kept masked passwords (`doorbell_password`, `phone_doorbell_password`, `turn_password`) securely in Home Assistant Add-on Configuration, and preserved existing `/data/options.json` values as defaults so upgrades are seamless.
+
 ## 0.7.11
 
 - Added multi-select checkboxes (plus select-all header checkbox) in **Paired Devices** and a **`Send test push to selected (N)`** button (`POST /api/test-push` with `device_ids`) that sends in your configured priority order.

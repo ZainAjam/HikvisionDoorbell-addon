@@ -67,6 +67,27 @@ async def run(args):
     opts = load_options(args)
 
     storage = BrokerStorage(data_dir / "broker.db")
+    saved = storage.get_settings()
+    if saved:
+        for key in (
+            "doorbell_host",
+            "doorbell_user",
+            "phone_doorbell_user",
+            "video_channel",
+            "webrtc_public_host",
+            "turn_url",
+            "turn_username",
+        ):
+            if key in saved and saved[key] is not None:
+                opts[key] = str(saved[key])
+        if "poll_interval_seconds" in saved:
+            opts["poll_interval"] = max(0.5, min(5.0, float(saved["poll_interval_seconds"])))
+        if "fire_ha_events" in saved:
+            opts["fire_ha_events"] = bool(saved["fire_ha_events"])
+        if "history_retention_days" in saved:
+            opts["history_retention_days"] = max(1, min(365, int(saved["history_retention_days"])))
+        if "snapshot_retention_days" in saved:
+            opts["snapshot_retention_days"] = max(1, min(365, int(saved["snapshot_retention_days"])))
     snapshots_dir = data_dir / "snapshots"
     snapshots_dir.mkdir(parents=True, exist_ok=True)
     storage.prune_call_history(

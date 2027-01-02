@@ -1,6 +1,7 @@
 """SQLite storage for paired devices, single-use pairing codes, and recent events."""
 
 import hashlib
+import json
 import secrets
 import sqlite3
 import time
@@ -67,6 +68,10 @@ class BrokerStorage:
                     kind TEXT NOT NULL DEFAULT 'permanent',
                     expires_at INTEGER NOT NULL DEFAULT 0,
                     created_at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
                 );
                 """
             )
@@ -277,6 +282,25 @@ class BrokerStorage:
         query += " ORDER BY sort_order ASC, created_at ASC"
         rows = self._conn.execute(query, params).fetchall()
         return [{"id": r["id"], "name": r["name"], "fcm_token": r["fcm_token"]} for r in rows]
+
+    def get_settings(self):
+        rows = self._conn.execute("SELECT key, value FROM settings").fetchall()
+        out = {}
+        for row in rows:
+            try:
+                out[row["key"]] = json.loads(row["value"])
+            except (ValueError, TypeError):
+                out[row["key"]] = row["value"]
+        return out
+
+    def save_settings(self, values):
+        with self._conn:
+            for key, value in values.items():
+                self._conn.execute(
+                    "INSERT INTO settings (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (str(key), json.dumps(value)),
+                )
 
     def add_event(self, kind, detail):
         now = int(time.time())
