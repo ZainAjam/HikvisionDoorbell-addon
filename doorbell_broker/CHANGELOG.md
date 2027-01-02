@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.15
+
+- Added **`Rename`** button in **Paired Devices** (`PUT /api/devices/{device_id}`) so you can give paired phones and tablets friendly names (shown in Call History, events, and audio-owner messages).
+- Updated `POST /api/call/reject` to accept `"test": true` so **`Reject all`** stops ringing across all paired devices during a test ring without touching the physical doorbell.
+
 ## 0.7.14
 
 - Added `DELETE /api/call-history/{call_id}` to delete individual shared call history entries and their saved snapshot files.

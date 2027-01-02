@@ -198,6 +198,17 @@ class BrokerStorage:
             )
             return cur.rowcount > 0
 
+    def rename_device(self, device_id, name):
+        clean_name = (name or "").strip()[:80]
+        if not clean_name:
+            return None
+        with self._conn:
+            cur = self._conn.execute(
+                "UPDATE devices SET name = ? WHERE id = ?",
+                (clean_name, device_id),
+            )
+            return clean_name if cur.rowcount > 0 else None
+
     def remove_device(self, device_id):
         with self._conn:
             cur = self._conn.execute("DELETE FROM devices WHERE id = ?", (device_id,))

@@ -395,6 +395,7 @@
           <td>${esc(fmtTime(d.last_seen))}</td>
           <td>
             <button onclick="sendTestPush('${esc(d.id)}')">Test</button>
+            <button onclick="renameDevice('${esc(d.id)}', '${esc(d.name)}')">Rename</button>
             <button class="danger" onclick="removeDevice('${esc(d.id)}')">Remove</button>
           </td>
         </tr>
@@ -533,6 +534,30 @@
       } catch (err) {
         msg.className = "msg err";
         msg.textContent = err.message;
+      }
+    }
+
+    async function renameDevice(id, currentName) {
+      const next = prompt("Enter a new name for this device:", currentName || "");
+      if (next === null) return;
+      const trimmed = next.trim();
+      if (!trimmed || trimmed === currentName) return;
+      const msg = document.getElementById("orderMsg");
+      msg.className = "msg";
+      msg.textContent = "Renaming device…";
+      try {
+        await api(`api/devices/${encodeURIComponent(id)}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: trimmed })
+        });
+        msg.className = "msg ok";
+        msg.textContent = `Renamed to ${trimmed}.`;
+        setTimeout(() => { if (msg.textContent === `Renamed to ${trimmed}.`) msg.textContent = ""; }, 2500);
+        refresh();
+      } catch (err) {
+        msg.className = "msg err";
+        msg.textContent = `Could not rename device: ${err.message}`;
       }
     }
 

@@ -131,6 +131,21 @@ def create_ingress_app(
             result = await watcher.send_test_ring(device_id=device_id)
         return web.json_response(result, status=200 if result["failed"] == 0 else 502)
 
+    async def api_rename_device(request):
+        device_id = request.match_info["device_id"]
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"error": "Invalid JSON body."}, status=400)
+        name = str(body.get("name", "")).strip()
+        if not name:
+            return web.json_response({"error": "Device name is required."}, status=400)
+        renamed = storage.rename_device(device_id, name)
+        if renamed is None:
+            return web.json_response({"error": "Device not found."}, status=404)
+        storage.add_event("rename", f"Renamed device {device_id[:6]} to {renamed}.")
+        return web.json_response({"ok": True, "name": renamed})
+
     async def api_delete_device(request):
         device_id = request.match_info["device_id"]
         if not storage.remove_device(device_id):
@@ -225,6 +240,7 @@ def create_ingress_app(
             web.post("/api/pair-code", api_pair_code),
             web.post("/api/test-push", api_test_push),
             web.put("/api/devices/order", api_reorder_devices),
+            web.put("/api/devices/{device_id}", api_rename_device),
             web.delete("/api/devices/{device_id}", api_delete_device),
             web.get("/api/settings", api_get_settings),
             web.put("/api/settings", api_save_settings),
@@ -415,6 +431,26 @@ def create_phone_api_app(storage, watcher, media_relay=None, audio_bridge=None):
             except ValueError:
                 body = {}
         call_id = str(body.get("call_id", "")).strip()
+        is_test = bool(body.get("test", False))
+        if is_test:
+            watcher._test_audio_owner = {"device_id": "", "name": "", "expires_at": 0.0}
+            if not watcher._answered_by_device:
+                watcher._call_hold_until = 0.0
+            storage.add_event(
+                "test_rejected",
+                f"{device['name']} rejected test ring everywhere (door untouched).",
+            )
+            others = storage.all_push_devices(exclude_device_id=device["id"])
+            if others:
+                stop_payload = {
+                    "action": "stop",
+                    "call_id": call_id,
+                    "reason": "rejected",
+                    "answered_by": device["name"],
+                    "sent_at": str(int(time.time() * 1000)),
+                }
+                asyncio.create_task(watcher._broadcast(others, stop_payload, ttl_seconds=30))
+            return web.json_response({"ok": True, "test": True})
         try:
             result = await watcher.reject_call(device, call_id=call_id)
         except DoorbellError as exc:
